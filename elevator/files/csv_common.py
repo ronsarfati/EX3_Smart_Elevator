@@ -6,6 +6,7 @@ Both files are UTF-8, comma-separated, with ``.`` as decimal point and an exact 
 from __future__ import annotations
 
 import csv
+import math
 import re
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -23,19 +24,28 @@ def parse_time_ms(cell: str) -> int | None:
     """Seconds text -> milliseconds (D16), or ``None`` when the text is not a decimal number >= 0."""
     if not _TIME_PATTERN.fullmatch(cell):
         return None
-    return to_ms(float(cell))
+    seconds = float(cell)
+    # A digit string longer than ~308 digits overflows to ``inf``, which has no millisecond value.
+    return to_ms(seconds) if math.isfinite(seconds) else None
 
 
 def parse_int(cell: str) -> int | None:
     """Integer text -> ``int``, or ``None`` when the text is not an integer."""
-    return int(cell) if _INT_PATTERN.fullmatch(cell) else None
+    if not _INT_PATTERN.fullmatch(cell):
+        return None
+    try:
+        return int(cell)
+    except ValueError:
+        # More than 4300 digits: Python's int/str conversion limit; such a cell is simply not a floor.
+        return None
 
 
 def read_rows(path: Path, header: Sequence[str]) -> list[tuple[int, list[str]]]:
     """Read a CSV file whose first line must be exactly ``header``.
 
     Returns ``(line_number, cells)`` for every data row, so that errors can name the line.
-    Raises ``InvalidInputError`` if the file is not UTF-8 or the header is wrong.
+    Raises ``InvalidInputError`` if the file is not UTF-8, not readable as CSV (e.g. a cell larger
+    than the ``csv`` field size limit) or the header is wrong.
     """
     source = str(path)
     expected = ",".join(header)
@@ -51,6 +61,9 @@ def read_rows(path: Path, header: Sequence[str]) -> list[tuple[int, list[str]]]:
             return [(reader.line_num, row) for row in reader]
     except UnicodeDecodeError as exc:
         raise InvalidInputError([ValidationIssue(source, f"not valid UTF-8: {exc}")]) from exc
+    except csv.Error as exc:
+        # ``reader`` exists here: ``open`` cannot raise ``csv.Error``. ``line_num`` is the line being read.
+        raise InvalidInputError([ValidationIssue(f"line {reader.line_num}", f"unreadable CSV: {exc}")], source) from exc
 
 
 def write_rows(path: Path, header: Sequence[str], rows: Iterable[Sequence[str]]) -> None:

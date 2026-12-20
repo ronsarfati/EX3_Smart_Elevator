@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 from typing import Any, Sequence
 
 from elevator.errors import InvalidInputError, ValidationIssue
@@ -41,6 +42,14 @@ def _finite_float(text: str) -> float:
     return value
 
 
+def read_utf8(path: Path) -> str:
+    """Read a whole text file as UTF-8; bytes that are not UTF-8 are invalid input (R57, D25), not a crash."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise InvalidInputError([ValidationIssue(str(path), f"not valid UTF-8: {exc}")]) from exc
+
+
 def loads_strict(text: str, source: str) -> object:
     """Parse JSON ``text``; ``source`` names the file or message in the error."""
     try:
@@ -55,11 +64,23 @@ def loads_strict(text: str, source: str) -> object:
     except json.JSONDecodeError as exc:
         message = f"invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}"
         raise InvalidInputError([ValidationIssue(source, message)]) from exc
+    except ValueError as exc:
+        # Must come after the two ValueError subclasses above. Python refuses to convert an integer
+        # of more than 4300 digits (int/str conversion limit): the input is wrong, not our program.
+        raise InvalidInputError([ValidationIssue(source, f"invalid number: {exc}")]) from exc
 
 
 def is_number(value: object) -> bool:
-    """A finite JSON number; ``true``/``false`` are never numbers (D25)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    """A finite JSON number; ``true``/``false`` are never numbers (D25).
+
+    A Python ``int`` is always finite, so ``math.isfinite`` is only called on floats: on a huge
+    ``int`` (e.g. 10**400) it would raise ``OverflowError`` instead of answering.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def is_integer(value: object) -> bool:

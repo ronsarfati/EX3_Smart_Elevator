@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from elevator.errors import InvalidInputError, ValidationIssue
-from elevator.files.strict_json import JsonChecker, loads_strict
+from elevator.files.strict_json import JsonChecker, loads_strict, read_utf8
 
 # D19 trip shares: (from lobby, to lobby, between other floors).
 PROFILE_SHARES: dict[str, tuple[float, float, float]] = {
@@ -44,7 +44,7 @@ def load_traffic(path: Path | None) -> TrafficSettings:
     if path is None:
         return TrafficSettings()
     source = str(path)
-    data = loads_strict(path.read_text(encoding="utf-8"), source)
+    data = loads_strict(read_utf8(path), source)
     checker = JsonChecker()
     settings = checker.object(data, "", required=(), optional=("profile", "duration_s", "num_requests"))
     if settings is None:

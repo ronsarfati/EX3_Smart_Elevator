@@ -12,7 +12,7 @@ from pathlib import Path
 
 from elevator.domain.config import BuildingConfig, FloorSet, effective_capacity
 from elevator.errors import InvalidInputError, ValidationIssue
-from elevator.files.strict_json import JsonChecker, is_integer, join_path, loads_strict
+from elevator.files.strict_json import JsonChecker, is_integer, join_path, loads_strict, read_utf8
 from elevator.timeutil import to_ms
 
 # Design C9: limits that keep the motion tables and the fleet small enough for the ESP32.
@@ -209,11 +209,7 @@ class ConfigValidator:
 def load_config(path: Path) -> BuildingConfig:
     """Read, strictly parse, validate and build a configuration file."""
     source = str(path)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise InvalidInputError([ValidationIssue(source, f"not valid UTF-8: {exc}")]) from exc
-    data = loads_strict(text, source)
+    data = loads_strict(read_utf8(path), source)
     issues = ConfigValidator().validate(data)
     if issues:
         raise InvalidInputError(issues, source=source)

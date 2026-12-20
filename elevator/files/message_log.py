@@ -14,7 +14,7 @@ from typing import IO, Protocol
 
 from elevator.domain.messages import ElevatorState, Request
 from elevator.errors import InvalidInputError, ValidationIssue
-from elevator.files.strict_json import loads_strict
+from elevator.files.strict_json import loads_strict, read_utf8
 
 LINE_TYPES = ("config", "state", "request")
 
@@ -62,7 +62,7 @@ class MessageLog:
         """Parse every non-empty line strictly; each must be an object with a known ``type``."""
         lines: list[dict] = []
         issues: list[ValidationIssue] = []
-        for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for number, text in enumerate(read_utf8(path).splitlines(), start=1):
             if not text.strip():
                 continue
             value = loads_strict(text, f"{path}:{number}")
