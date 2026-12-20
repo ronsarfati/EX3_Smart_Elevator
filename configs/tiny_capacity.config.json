@@ -1,0 +1,34 @@
+{
+  "seed": 7,
+  "building": {
+    "name": "Tiny capacity test building",
+    "floors": { "min": 0, "max": 5 },
+    "metadata": { "lobby_floor": 0 },
+    "elevators": [
+      {
+        "id": "A",
+        "floors": { "min": 0, "max": 5 },
+        "initial_floor": 0,
+        "max_weight_kg": 100,
+        "max_persons": 1,
+        "door_open_s": 1.0,
+        "door_close_s": 1.0,
+        "max_speed_floors_per_s": 1.0,
+        "acceleration_floors_per_s2": 0.5,
+        "boarding_time_s": { "mean": 1.0, "std": 0.2, "min": 0.5 }
+      },
+      {
+        "id": "B",
+        "floors": { "min": 0, "max": 5 },
+        "initial_floor": 5,
+        "max_weight_kg": 100,
+        "max_persons": 1,
+        "door_open_s": 1.0,
+        "door_close_s": 1.0,
+        "max_speed_floors_per_s": 1.0,
+        "acceleration_floors_per_s2": 0.5,
+        "boarding_time_s": { "mean": 1.0, "std": 0.2, "min": 0.5 }
+      }
+    ]
+  }
+}

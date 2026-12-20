@@ -7,15 +7,21 @@ line), 1 internal error.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Callable
 
+from elevator.core.allocators import Allocator, make_allocator
+from elevator.core.recording import RecordingAllocator
 from elevator.errors import ElevatorError, InvalidInputError
 from elevator.files.config_validator import load_config
-from elevator.files.requests_csv import RequestsCsvWriter
+from elevator.files.message_log import MessageLog
+from elevator.files.output_csv import OutputCsvWriter
+from elevator.files.requests_csv import RequestsCsvReader, RequestsCsvWriter
 from elevator.files.traffic import load_traffic
 from elevator.gen.generator import RequestGenerator
+from elevator.sim.engine import RunResult, SimulationEngine
 
 EXIT_OK = 0
 EXIT_INTERNAL_ERROR = 1
@@ -80,8 +86,64 @@ def _generate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run(args: argparse.Namespace) -> int:
+    """``run``: configuration + requests.csv -> output.csv and metrics.json (+ optional message log)."""
+    if args.esp:
+        # The ESP client is task T19; refusing clearly is better than silently running on the PC.
+        print("run --esp: not implemented yet (task T19)", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    config = load_config(Path(args.config))
+    if args.seed is not None:
+        config = config.with_seed(args.seed)
+    requests = RequestsCsvReader().read(Path(args.requests), config)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    log = None
+    if args.log:
+        Path(args.log).parent.mkdir(parents=True, exist_ok=True)
+        log = MessageLog.open_for_write(Path(args.log))
+    try:
+        allocator: Allocator = make_allocator(args.method)
+        if log is not None:
+            allocator = RecordingAllocator(allocator, log, args.method)
+        engine = SimulationEngine(config, allocator)
+        engine.load_requests(requests)
+        result = engine.run_to_completion()
+    finally:
+        if log is not None:
+            log.close()
+    OutputCsvWriter().write(out_path, result.rows)
+    metrics_path = out_path.parent / "metrics.json"
+    _write_metrics(metrics_path, args.method, config.seed, result)
+    _print_run_summary(args.method, config.seed, len(requests), out_path, metrics_path, result)
+    return EXIT_OK
+
+
+def _write_metrics(path: Path, method: str, seed: int, result: RunResult) -> None:
+    """``metrics.json`` (design 7.4): run metrics, allocator counters and number of state messages."""
+    data = {
+        "method": method,
+        "seed": seed,
+        **result.metrics.to_dict(),
+        "allocator_stats": result.allocator_stats,
+        "state_messages": result.state_messages,
+    }
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _print_run_summary(method: str, seed: int, count: int, out_path: Path, metrics_path: Path, result: RunResult) -> None:
+    m = result.metrics
+    print(f"simulated {count} requests (method {method}, seed {seed}): {len(result.rows)} rows written to {out_path}")
+    print(
+        f"passengers {m.passengers}, mean total {m.mean_total_s:.3f} s, mean wait {m.mean_wait_s:.3f} s, "
+        f"mean ride {m.mean_ride_s:.3f} s, p95 total {m.p95_total_s:.3f} s, max total {m.max_total_s:.3f} s, "
+        f"stops {m.stops}, retries {m.retries}"
+    )
+    print(f"state messages {result.state_messages}, allocator {result.allocator_stats}; metrics written to {metrics_path}")
+
+
 def _not_implemented(args: argparse.Namespace) -> int:
-    """Placeholder for the commands of later tasks (T12-T19)."""
+    """Placeholder for the commands of later tasks (T13-T19)."""
     print(f"{args.command}: not implemented", file=sys.stderr)
     return EXIT_INVALID_INPUT
 
@@ -90,7 +152,7 @@ Handler = Callable[[argparse.Namespace], int]
 
 _HANDLERS: dict[str, Handler] = {
     "generate": _generate,
-    "run": _not_implemented,
+    "run": _run,
     "compare": _not_implemented,
     "serve": _not_implemented,
     "fake-esp": _not_implemented,
