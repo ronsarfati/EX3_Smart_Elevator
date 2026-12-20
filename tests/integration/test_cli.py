@@ -51,7 +51,7 @@ class CliSkeletonTest(unittest.TestCase):
     def test_unimplemented_commands_exit_2(self) -> None:
         # T6+ commands are placeholders until their task is done.
         self.assertEqual(quiet_main("fake-esp"), 2)
-        self.assertEqual(quiet_main("compare", "--config", str(EXAMPLE_CONFIG)), 2)
+        self.assertEqual(quiet_main("serve", "--config", str(EXAMPLE_CONFIG)), 2)
 
     def test_example_config_is_a_byte_copy_of_the_contract(self) -> None:
         expected = (CONTRACT_DIR / "example.config.json").read_bytes()

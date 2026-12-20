@@ -15,6 +15,7 @@ from typing import Callable
 from elevator.core.allocators import Allocator, make_allocator
 from elevator.core.recording import RecordingAllocator
 from elevator.errors import ElevatorError, InvalidInputError
+from elevator.experiments.compare import ExperimentRunner, discover_traffic_files
 from elevator.files.config_validator import load_config
 from elevator.files.message_log import MessageLog
 from elevator.files.output_csv import OutputCsvWriter
@@ -56,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare = commands.add_parser("compare", help="run the experiment grid and compare the methods (D12)")
     compare.add_argument("--config", required=True, help="simulation configuration (contract JSON)")
     compare.add_argument("--traffic-dir", default="configs/traffic", help="folder of <profile>_<load>.json files")
-    compare.add_argument("--seeds", type=int, default=20, help="number of seeds per cell (default: 20)")
+    compare.add_argument("--seeds", type=int, default=20, help="number of seeds per cell, seeds 1..N (default: 20)")
     compare.add_argument("--out", default="results/", help="output folder")
 
     serve = commands.add_parser("serve", help="start the browser GUI on 127.0.0.1")
@@ -142,6 +143,21 @@ def _print_run_summary(method: str, seed: int, count: int, out_path: Path, metri
     print(f"state messages {result.state_messages}, allocator {result.allocator_stats}; metrics written to {metrics_path}")
 
 
+def _compare(args: argparse.Namespace) -> int:
+    """``compare``: D12 grid (methods x traffic files x seeds 1..N) -> compare.csv, summary.json, summary.md."""
+    config = load_config(Path(args.config))
+    traffic_files = discover_traffic_files(Path(args.traffic_dir))
+    # Seeds 1..N: fixed, documented values, so anyone re-running the command gets the same tables.
+    seeds = range(1, args.seeds + 1)
+    runner = ExperimentRunner(config, traffic_files, seeds, METHODS, progress=print)
+    runs = runner.run()
+    summary = runner.summarize(runs)
+    out_dir = Path(args.out)
+    runner.write(out_dir, runs, summary)
+    print(f"{len(runs)} runs written to {out_dir / 'compare.csv'}; summary in {out_dir / 'summary.json'} and {out_dir / 'summary.md'}")
+    return EXIT_OK
+
+
 def _not_implemented(args: argparse.Namespace) -> int:
     """Placeholder for the commands of later tasks (T13-T19)."""
     print(f"{args.command}: not implemented", file=sys.stderr)
@@ -153,7 +169,7 @@ Handler = Callable[[argparse.Namespace], int]
 _HANDLERS: dict[str, Handler] = {
     "generate": _generate,
     "run": _run,
-    "compare": _not_implemented,
+    "compare": _compare,
     "serve": _not_implemented,
     "fake-esp": _not_implemented,
 }
