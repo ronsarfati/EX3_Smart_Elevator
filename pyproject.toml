@@ -1,0 +1,8 @@
+[project]
+name = "smart-elevator"
+version = "0.1.0"
+description = "Destination-dispatch elevator simulator with a cost-based allocation algorithm (Ex3)"
+readme = "README.md"
+requires-python = ">=3.11"
+# Standard library only at runtime (D26): nothing to install.
+dependencies = []
