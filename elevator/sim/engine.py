@@ -75,6 +75,11 @@ class SimulationEngine:
     # ----- read-only properties -----
 
     @property
+    def config(self) -> BuildingConfig:
+        """The building being simulated (read by the GUI to validate live entries)."""
+        return self._config
+
+    @property
     def now_ms(self) -> int:
         return self._now_ms
 

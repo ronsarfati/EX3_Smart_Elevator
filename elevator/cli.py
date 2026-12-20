@@ -22,7 +22,13 @@ from elevator.files.output_csv import OutputCsvWriter
 from elevator.files.requests_csv import RequestsCsvReader, RequestsCsvWriter
 from elevator.files.traffic import load_traffic
 from elevator.gen.generator import RequestGenerator
+from elevator.gui.scenarios import ScenarioCatalog
+from elevator.gui.server import GuiServer
+from elevator.gui.session import LiveSession
 from elevator.sim.engine import RunResult, SimulationEngine
+
+# The web files live next to the package (repository layout of design 3), not in the current folder.
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 EXIT_OK = 0
 EXIT_INTERNAL_ERROR = 1
@@ -158,8 +164,38 @@ def _compare(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _serve(args: argparse.Namespace) -> int:
+    """``serve``: live simulation in the browser on 127.0.0.1 (design 5.8, 7.3, D27)."""
+    if args.esp:
+        # The ESP client is task T19; refusing clearly is better than silently running on the PC.
+        print("serve --esp: not implemented yet (task T19)", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    config = load_config(Path(args.config))
+    requests_path = Path(args.requests) if args.requests else None
+    # Same default folders as ``compare``: the GUI offers its traffic files and draws its summary.
+    catalog = ScenarioCatalog(config, requests_path, Path("configs/traffic"))
+    session = LiveSession.from_catalog(catalog, args.method, catalog.default_name(), Path("results/summary.json"))
+    try:
+        server = GuiServer(session, WEB_DIR, args.port)
+    except OSError as exc:
+        print(f"cannot listen on 127.0.0.1:{args.port}: {exc}", file=sys.stderr)
+        return EXIT_INVALID_INPUT
+    host, port = server.address
+    session.start()
+    # flush: the address must appear at once, also when the output goes to a file or a pipe.
+    print(f"GUI running: open http://{host}:{port}/ in a browser (Ctrl+C to stop)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("stopping the GUI")
+    finally:
+        server.shutdown()
+        session.stop()
+    return EXIT_OK
+
+
 def _not_implemented(args: argparse.Namespace) -> int:
-    """Placeholder for the commands of later tasks (T13-T19)."""
+    """Placeholder for the commands of later tasks (T18)."""
     print(f"{args.command}: not implemented", file=sys.stderr)
     return EXIT_INVALID_INPUT
 
@@ -170,7 +206,7 @@ _HANDLERS: dict[str, Handler] = {
     "generate": _generate,
     "run": _run,
     "compare": _compare,
-    "serve": _not_implemented,
+    "serve": _serve,
     "fake-esp": _not_implemented,
 }
 

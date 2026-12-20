@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart elevator - live simulation</title>
+  <!-- Local files only: the GUI works without Internet (D4, D27). -->
+  <link rel="stylesheet" href="/static/style.css">
+  <!-- Empty inline icon: stops the browser from asking the server for /favicon.ico. -->
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title">
+      <h1>Smart elevator <span class="subtitle">destination dispatch</span></h1>
+      <div id="building-name" class="muted">-</div>
+    </div>
+    <div class="clock">
+      <span class="label">Simulated time</span>
+      <span id="clock" class="clock-value">0.0 s</span>
+    </div>
+    <div class="mode-box">
+      <span class="label">Allocation runs on</span>
+      <span id="mode" class="mode mode-pc">PC (local)</span>
+      <span id="esp-stats" class="muted small"></span>
+    </div>
+  </header>
+
+  <!-- D10: orange "PC fallback" banner when the ESP stops answering; red when the run stopped. -->
+  <div id="banner" class="banner hidden" role="status"></div>
+
+  <main class="layout">
+    <section class="panel building-panel">
+      <h2>Building <span id="method-label" class="tag">cost</span> <span id="scenario-label" class="muted small"></span></h2>
+      <div id="building" class="building">
+        <svg id="building-svg" role="img" aria-label="Animated building with elevator shafts"></svg>
+      </div>
+      <div class="legend small muted">
+        Lit cells: floors served by the car. Dots: planned stops. Chips: waiting passengers
+        (request, destination), coloured by assigned car; dashed = refused by a full car, will retry.
+      </div>
+    </section>
+
+    <section class="side">
+      <div class="panel" id="controls">
+        <h2>Controls</h2>
+        <div class="row">
+          <button id="play-pause" type="button" class="btn">Pause</button>
+          <div id="speed" class="segmented" role="group" aria-label="Playback speed">
+            <button type="button" data-speed="1">x1</button>
+            <button type="button" data-speed="5">x5</button>
+            <button type="button" data-speed="20">x20</button>
+          </div>
+        </div>
+        <form id="reset-form" class="row wrap">
+          <label>Method
+            <select id="reset-method"></select>
+          </label>
+          <label class="grow">Requests
+            <select id="reset-scenario"></select>
+          </label>
+          <button type="submit" class="btn">Restart</button>
+        </form>
+        <div id="reset-error" class="error small"></div>
+      </div>
+
+      <!-- Destination keypad (R27, R29): the passenger gives the target floor before boarding. -->
+      <div class="panel">
+        <h2>Call an elevator</h2>
+        <form id="request-form">
+          <label>I am at floor
+            <select id="request-src"></select>
+          </label>
+          <div class="small muted">and I want to go to:</div>
+          <div id="keypad" class="keypad"></div>
+        </form>
+        <div id="request-result" class="small"></div>
+        <div id="request-error" class="error small"></div>
+      </div>
+
+      <div class="panel" id="decision">
+        <h2>Last decision</h2>
+        <div id="decision-title" class="muted">No request yet.</div>
+        <table class="table" id="decision-table"></table>
+        <div id="decision-note" class="small muted"></div>
+      </div>
+    </section>
+
+    <section class="panel wide" id="sensors">
+      <h2>Car sensors (simulated)</h2>
+      <div id="sensor-cards" class="cards"></div>
+      <div id="hold-result" class="small muted"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Live metrics</h2>
+      <div id="metrics" class="metrics"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Event log <span class="muted small">(last output rows)</span></h2>
+      <div class="log-box"><table class="table small" id="log"></table></div>
+    </section>
+
+    <section class="panel wide">
+      <h2>Results of the experiments <span id="chart-subtitle" class="muted small"></span></h2>
+      <div id="chart" class="chart"></div>
+      <table class="table small" id="chart-ci"></table>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

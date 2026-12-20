@@ -49,9 +49,10 @@ class CliSkeletonTest(unittest.TestCase):
         self.assertEqual(quiet_main(), 2)
 
     def test_unimplemented_commands_exit_2(self) -> None:
-        # T6+ commands are placeholders until their task is done.
+        # Placeholders until their task is done: fake-esp (T18) and the --esp option of serve (T19).
+        # (A plain ``serve`` now starts the GUI server: it is tested in test_gui_api.py.)
         self.assertEqual(quiet_main("fake-esp"), 2)
-        self.assertEqual(quiet_main("serve", "--config", str(EXAMPLE_CONFIG)), 2)
+        self.assertEqual(quiet_main("serve", "--config", str(EXAMPLE_CONFIG), "--esp", "192.168.4.1"), 2)
 
     def test_example_config_is_a_byte_copy_of_the_contract(self) -> None:
         expected = (CONTRACT_DIR / "example.config.json").read_bytes()
