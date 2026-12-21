@@ -68,6 +68,12 @@ class JsonCodec {
   // {"ok":false,"errors":[...]} and {"ok":false,"error":"..."}.
   static std::string errors(const std::vector<std::string>& errors);
   static std::string error(const std::string& error);
+
+  // Any document as JSON text that is always valid UTF-8 JSON: control characters, lone surrogates and
+  // stray bytes inside strings are escaped (ArduinoJson alone writes them raw). Every reply goes through it.
+  static std::string toJson(const JsonDocument& doc);
+  // A string value read with its length (an embedded NUL is kept, as in a Python str); false if not a string.
+  static bool readString(JsonVariantConst value, std::string& out);
 };
 
 }  // namespace elevator

@@ -26,7 +26,43 @@ namespace {
 
 // Nesting limit: the deepest contract object is 6 levels (alloc_cli command > config > building >
 // elevators > [i] > boarding_time_s); the limit only protects the ESP's small stack from hostile input.
+// A level is one container (object or array); the outermost container is level 1.
 constexpr int kMaxNesting = 32;
+
+// Python refuses to convert an integer literal of more than 4300 digits (its int/str conversion limit,
+// sys.int_info.default_max_str_digits), so loads_strict refuses it; the C++ parser does the same.
+constexpr size_t kMaxIntegerDigits = 4300;
+
+// Length (2 to 4) of the well-formed UTF-8 sequence that starts at text[pos], or 0 when the bytes are not
+// one (RFC 3629: no overlong form, no surrogate U+D800..U+DFFF, nothing above U+10FFFF). These are the
+// rules of Python's strict UTF-8 decoder, so both languages refuse the same raw bytes (D25).
+size_t utf8SequenceLength(const std::string& text, size_t pos) {
+  const unsigned char lead = static_cast<unsigned char>(text[pos]);
+  size_t length = 0;
+  unsigned char second_low = 0x80;  // allowed range of the second byte, narrowed for some lead bytes
+  unsigned char second_high = 0xBF;
+  if (lead >= 0xC2 && lead <= 0xDF) {
+    length = 2;
+  } else if (lead >= 0xE0 && lead <= 0xEF) {
+    length = 3;
+    if (lead == 0xE0) second_low = 0xA0;   // overlong
+    if (lead == 0xED) second_high = 0x9F;  // surrogates
+  } else if (lead >= 0xF0 && lead <= 0xF4) {
+    length = 4;
+    if (lead == 0xF0) second_low = 0x90;   // overlong
+    if (lead == 0xF4) second_high = 0x8F;  // above U+10FFFF
+  } else {
+    return 0;
+  }
+  if (pos + length > text.size()) return 0;
+  for (size_t i = 1; i < length; ++i) {
+    const unsigned char byte = static_cast<unsigned char>(text[pos + i]);
+    const unsigned char low = i == 1 ? second_low : 0x80;
+    const unsigned char high = i == 1 ? second_high : 0xBF;
+    if (byte < low || byte > high) return 0;
+  }
+  return length;
+}
 
 class StrictParser {
  public:
@@ -49,10 +85,11 @@ class StrictParser {
   }
 
  private:
+  // depth = number of containers around this value; a container opened here is at level depth + 1.
   bool value(JsonVariant out, int depth) {
-    if (depth > kMaxNesting) return fail("nesting deeper than 32 levels");
     if (pos_ >= text_.size()) return fail("expecting a value");
     const char c = text_[pos_];
+    if ((c == '{' || c == '[') && depth + 1 > kMaxNesting) return fail("nesting deeper than 32 levels");
     if (c == '{') return object(out, depth);
     if (c == '[') return array(out, depth);
     if (c == '"') {
@@ -126,7 +163,8 @@ class StrictParser {
     }
   }
 
-  // RFC 8259 string; control characters must be escaped (Python json strict=True).
+  // RFC 8259 string; control characters must be escaped (Python json strict=True). Raw bytes must be
+  // valid UTF-8: Python decodes the input before parsing and refuses anything else (D25).
   bool string(std::string& out) {
     ++pos_;  // opening quote
     while (pos_ < text_.size()) {
@@ -136,6 +174,13 @@ class StrictParser {
         return true;
       }
       if (c < 0x20) return fail("invalid control character in a string");
+      if (c >= 0x80) {
+        const size_t length = utf8SequenceLength(text_, pos_);
+        if (length == 0) return fail("invalid UTF-8 byte in a string");
+        out.append(text_, pos_, length);
+        pos_ += length;
+        continue;
+      }
       if (c != '\\') {
         out.push_back(static_cast<char>(c));
         ++pos_;
@@ -252,7 +297,11 @@ class StrictParser {
         out.set(static_cast<int64_t>(integer));
         return true;
       }
-      // Beyond int64: Python keeps an exact int, we keep the nearest double (still integral).
+      // Beyond int64: Python keeps an exact int. A double would merge neighbours (2**63 and 2**63 + 1),
+      // so the exact digits are kept as raw JSON text (see isBigInteger), which also serializes unchanged.
+      const size_t digits = token.size() - (token[0] == '-' ? 1 : 0);
+      if (digits > kMaxIntegerDigits) return fail("invalid number: more than 4300 digits");
+      return out.set(serialized(token));
     }
     const double real = std::strtod(token.c_str(), nullptr);
     if (!std::isfinite(real)) return fail("number " + token + " is too large");
@@ -314,26 +363,57 @@ std::string dump(JsonVariantConst value) {
   return text;
 }
 
+// An integer literal beyond int64, kept by the parser as raw JSON text (its exact digits). Raw text is the
+// only value of a parsed document that is none of the public ArduinoJson types.
+bool isBigInteger(JsonVariantConst value) {
+  return !value.isNull() && !value.is<bool>() && !value.is<double>() && !value.is<JsonString>() &&
+         !value.is<JsonObjectConst>() && !value.is<JsonArrayConst>();
+}
+
 // Python is_number: a finite JSON number; true/false are never numbers (D25). The parser never stores
-// NaN or infinities, so every stored number is finite.
-bool isNumber(JsonVariantConst value) { return value.is<double>() && !value.is<bool>(); }
+// NaN or infinities, so every stored number is finite; a big integer is a number, as a Python int is.
+bool isNumber(JsonVariantConst value) { return (value.is<double>() && !value.is<bool>()) || isBigInteger(value); }
 
 // Python is_integer: a number with a zero fraction (3 and 3.0 are integers, JSON Schema 2020-12).
 bool isInteger(JsonVariantConst value) {
   if (!isNumber(value)) return false;
-  if (value.is<long long>()) return true;
+  if (value.is<long long>() || isBigInteger(value)) return true;
   const double real = value.as<double>();
   return std::floor(real) == real;
 }
 
-// Integer value as int64_t; integral doubles beyond the int64 range saturate (only compared to small
-// minimums or rejected by the C++ range guards, so saturation never changes a decision).
+// Value of a number as a double (a big integer is converted from its digits, like Python's float(int)).
+double numberValue(JsonVariantConst value) {
+  return isBigInteger(value) ? std::strtod(dump(value).c_str(), nullptr) : value.as<double>();
+}
+
+// Integer value as int64_t; integers beyond the int64 range saturate. A saturated value is only compared
+// to small minimums or rejected by the C++ range guards (it is never a floor), so saturation never changes
+// a decision; exact comparisons use integerText.
 int64_t integerValue(JsonVariantConst value) {
   if (value.is<long long>()) return static_cast<int64_t>(value.as<long long>());
-  const double real = value.as<double>();
+  const double real = numberValue(value);
   if (real >= 9.2e18) return std::numeric_limits<int64_t>::max();
   if (real <= -9.2e18) return std::numeric_limits<int64_t>::min();
   return static_cast<int64_t>(real);
+}
+
+// Exact decimal digits of an integer value, as Python's str(int(value)): equal texts <=> equal integers.
+// An integral double is exact, and "%.0f" prints its exact value; -0.0 is the integer 0.
+std::string integerText(JsonVariantConst value) {
+  if (value.is<long long>()) return std::to_string(value.as<long long>());
+  if (isBigInteger(value)) return dump(value);
+  const double real = value.as<double>();
+  if (real == 0) return "0";
+  char text[400];  // the largest double has 309 digits
+  std::snprintf(text, sizeof text, "%.0f", real);
+  return text;
+}
+
+// Length-aware copy of a string value: an embedded NUL ("E1\u0000x") is kept, as in a Python str.
+std::string stringValue(JsonVariantConst value) {
+  const JsonString text = value.as<JsonString>();
+  return std::string(text.c_str(), text.size());
 }
 
 std::string keyOf(JsonPairConst pair) { return std::string(pair.key().c_str(), pair.key().size()); }
@@ -436,7 +516,7 @@ class Checker {
       add(path, "expected a number, got " + dump(value));
       return false;
     }
-    out = value.as<double>();
+    out = numberValue(value);
     if (bound == Bound::Minimum && out < 0) {
       add(path, "must be >= 0, got " + dump(value));
       return false;
@@ -463,12 +543,11 @@ class Checker {
     if (!hasKey(object, key)) return false;
     const JsonVariantConst value = object[key];
     const std::string path = joinPath(parent, key);
-    if (!value.is<const char*>()) {
+    if (!value.is<JsonString>()) {
       add(path, "expected a string, got " + dump(value));
       return false;
     }
-    const JsonString text = value.as<JsonString>();
-    out.assign(text.c_str(), text.size());
+    out = stringValue(value);
     if (non_empty && out.empty()) {
       add(path, "must not be empty");
       return false;
@@ -480,8 +559,8 @@ class Checker {
                    std::initializer_list<const char*> allowed) {
     if (!hasKey(object, key)) return;
     const JsonVariantConst value = object[key];
-    if (value.is<const char*>()) {
-      const std::string text = value.as<const char*>();
+    if (value.is<JsonString>()) {
+      const std::string text = stringValue(value);
       for (const char* name : allowed) {
         if (text == name) return;
       }
@@ -772,26 +851,70 @@ std::vector<int> floorSetFromWire(JsonVariantConst value) {
 // Python ElevatorSpec.from_wire on validated data, reduced to CarSpec.
 CarSpec carSpecFromWire(JsonObjectConst data) {
   CarSpec spec;
-  spec.id = data["id"].as<const char*>();
+  spec.id = stringValue(data["id"]);
   spec.floors = floorSetFromWire(data["floors"]);
   spec.initial_floor = static_cast<int>(integerValue(data["initial_floor"]));
   // Clamped to int: a capacity above the number of passengers behaves like infinity anyway.
-  const double capacity = effectiveCapacity(integerValue(data["max_persons"]), data["max_weight_kg"].as<double>());
+  const double capacity = effectiveCapacity(integerValue(data["max_persons"]), numberValue(data["max_weight_kg"]));
   spec.capacity = static_cast<int>(std::min(capacity, static_cast<double>(std::numeric_limits<int>::max())));
-  spec.door_open_ms = to_ms(data["door_open_s"].as<double>());
-  spec.door_close_ms = to_ms(data["door_close_s"].as<double>());
-  spec.board_ms = to_ms(data["boarding_time_s"]["mean"].as<double>());
-  spec.speed_milli = to_ms(data["max_speed_floors_per_s"].as<double>());
-  spec.accel_milli = to_ms(data["acceleration_floors_per_s2"].as<double>());
+  spec.door_open_ms = to_ms(numberValue(data["door_open_s"]));
+  spec.door_close_ms = to_ms(numberValue(data["door_close_s"]));
+  spec.board_ms = to_ms(numberValue(data["boarding_time_s"]["mean"]));
+  spec.speed_milli = to_ms(numberValue(data["max_speed_floors_per_s"]));
+  spec.accel_milli = to_ms(numberValue(data["acceleration_floors_per_s2"]));
   return spec;
 }
 
 // ===================================================================================== serialization
 
-std::string serialize(const JsonDocument& doc) {
+void appendUnicodeEscape(unsigned code, std::string& out) {
+  char escape[8];
+  std::snprintf(escape, sizeof escape, "\\u%04x", code);
+  out += escape;
+}
+
+// Makes serialized JSON valid, UTF-8 encoded JSON whatever its strings hold. ArduinoJson copies string
+// bytes unchanged except for the quote, the backslash, \b \f \n \r \t and NUL, so this pass escapes:
+// - the other control characters, as \u00XX (a raw control character is invalid JSON; Python escapes them);
+// - a lone surrogate, which the parser keeps in its 3-byte form ED A0..BF xx as Python keeps it in a str,
+//   as its \udXXX escape, which Python's json reads back as the same str (D1, equivalence);
+// - any other byte that is not UTF-8, as U+FFFD (impossible after the strict parser, but an HTTP path
+//   reaches the router without parsing).
+// Outside strings the serializer only writes printable ASCII, so the text is scanned byte by byte
+// without tracking quotes.
+std::string escapeForJson(const std::string& text) {
+  std::string out;
+  out.reserve(text.size());
+  size_t pos = 0;
+  while (pos < text.size()) {
+    const unsigned char c = static_cast<unsigned char>(text[pos]);
+    if (c < 0x20) {
+      appendUnicodeEscape(c, out);
+      ++pos;
+    } else if (c < 0x80) {
+      out.push_back(static_cast<char>(c));
+      ++pos;
+    } else if (const size_t length = utf8SequenceLength(text, pos)) {
+      out.append(text, pos, length);
+      pos += length;
+    } else if (c == 0xED && pos + 2 < text.size() && (static_cast<unsigned char>(text[pos + 1]) & 0xE0) == 0xA0 &&
+               (static_cast<unsigned char>(text[pos + 2]) & 0xC0) == 0x80) {
+      const unsigned code = 0xD000 | ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
+                            (static_cast<unsigned char>(text[pos + 2]) & 0x3F);
+      appendUnicodeEscape(code, out);
+      pos += 3;
+    } else {
+      out += "\\ufffd";
+      ++pos;
+    }
+  }
+  return out;
+}
+
+std::string serialize(JsonVariantConst value) {
   std::string text;
-  serializeJson(doc, text);
-  return text;
+  serializeJson(value, text);
+  return escapeForJson(text);
 }
 
 void writeIntList(JsonArray out, const std::vector<int>& values) {
@@ -913,12 +1036,15 @@ bool JsonCodec::parseRequest(JsonVariantConst value, const FleetConfig& config, 
   const bool src_valid = checker.integer(message, "src", "", src);
   const bool dst_valid = checker.integer(message, "dst", "", dst);
   if (src_valid && dst_valid) {
-    // Python MessageValidator.trip (K§13.6). A servable floor is a car floor, so it fits in an int.
-    if (src == dst) {
-      checker.add("src", "src and dst are both " + std::to_string(src) + " (K§13.6)");
+    // Python MessageValidator.trip (K§13.6) on exact integers: src and dst are compared by their exact digits,
+    // because two integers beyond int64 (2**63 and 2**63 + 1) saturate to the same int64_t. A servable floor
+    // is a car floor, so it fits in an int.
+    const std::string src_text = integerText(message["src"]);
+    const std::string dst_text = integerText(message["dst"]);
+    if (src_text == dst_text) {
+      checker.add("src", "src and dst are both " + src_text + " (K§13.6)");
     } else if (!servable(config, src, dst)) {
-      checker.add("dst", "no elevator serves both floor " + std::to_string(src) + " and floor " +
-                             std::to_string(dst) + " (K§13.6)");
+      checker.add("dst", "no elevator serves both floor " + src_text + " and floor " + dst_text + " (K§13.6)");
     }
   }
   if (errors.size() != before) return false;
@@ -982,14 +1108,14 @@ bool JsonCodec::parseState(JsonVariantConst value, const FleetConfig& config, St
 std::string JsonCodec::decision(const Decision& decision) {
   JsonDocument doc;
   writeDecision(doc.to<JsonObject>(), decision);
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::snapshot(const FleetModel& fleet) {
   JsonDocument doc;
   JsonArray cars = doc.to<JsonArray>();
   for (const CarModel& car : fleet.cars()) writeCarSnapshot(cars.add<JsonObject>(), car);
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::tables(const FleetModel& fleet) {
@@ -1003,7 +1129,7 @@ std::string JsonCodec::tables(const FleetModel& fleet) {
     JsonArray brake = entry["brake_ms"].to<JsonArray>();
     for (int64_t value : car.table().brakeTable()) brake.add(value);
   }
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::plan(const Plan& plan) {
@@ -1015,7 +1141,7 @@ std::string JsonCodec::plan(const Plan& plan) {
     writeStrings(entry["exits"].to<JsonArray>(), stop.exits);
     writeStrings(entry["boards"].to<JsonArray>(), stop.boards);
   }
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::status(const Status& status) {
@@ -1034,28 +1160,36 @@ std::string JsonCodec::status(const Status& status) {
   } else {
     out["last_decision"] = nullptr;
   }
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::response(const std::string& request_id, const std::string& elevator_id) {
   JsonDocument doc;
   doc["request_id"] = request_id;
   doc["elevator_id"] = elevator_id;
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::errors(const std::vector<std::string>& errors) {
   JsonDocument doc;
   doc["ok"] = false;
   writeStrings(doc["errors"].to<JsonArray>(), errors);
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
 }
 
 std::string JsonCodec::error(const std::string& error) {
   JsonDocument doc;
   doc["ok"] = false;
   doc["error"] = error;
-  return serialize(doc);
+  return serialize(doc.as<JsonVariantConst>());
+}
+
+std::string JsonCodec::toJson(const JsonDocument& doc) { return serialize(doc.as<JsonVariantConst>()); }
+
+bool JsonCodec::readString(JsonVariantConst value, std::string& out) {
+  if (!value.is<JsonString>()) return false;
+  out = stringValue(value);
+  return true;
 }
 
 }  // namespace elevator

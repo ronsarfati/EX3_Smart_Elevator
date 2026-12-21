@@ -175,6 +175,9 @@ class CppCoreProcess:
                 reply = process.stdout.readline()
             except (BrokenPipeError, OSError) as exc:
                 raise self._died(f"pipe error: {exc}") from exc
+            except UnicodeDecodeError as exc:
+                # Bytes that are not UTF-8 are a broken reply, reported like any other (design 5.7).
+                raise CppCoreError(f"alloc_cli wrote bytes that are not UTF-8: {exc}") from exc
             if not reply:
                 raise self._died("no reply")
         try:

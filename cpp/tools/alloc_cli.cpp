@@ -30,6 +30,10 @@ using elevator::StopPlanner;
 
 const char kOk[] = "{\"ok\":true}";
 
+// An integer of the plan command: true/false are not integers (D25), and a
+// non-integral or out-of-range number is refused instead of being truncated by as<int>().
+bool isStrictInt(JsonVariantConst value) { return value.is<int>() && !value.is<bool>(); }
+
 // Executes one command line and returns the reply line; sets quit for the "quit" command.
 class CommandHandler {
  public:
@@ -38,10 +42,10 @@ class CommandHandler {
     std::vector<std::string> errors;
     if (!JsonCodec::parseDocument(line, doc, errors)) return JsonCodec::errors(errors);
     const JsonObjectConst command = doc.as<JsonObjectConst>();
-    if (command.isNull() || !command["cmd"].is<const char*>()) {
+    std::string name;  // read with its length: "snapshot\u0000x" is not "snapshot"
+    if (command.isNull() || !JsonCodec::readString(command["cmd"], name)) {
       return JsonCodec::error("expected an object with a string \"cmd\"");
     }
-    const std::string name = command["cmd"].as<const char*>();
     if (name == "config") return checkedKeys(command, {"cmd", "method", "config"}) ? config(command) : keyError_;
     if (name == "state") return checkedKeys(command, {"cmd", "state"}) ? state(command) : keyError_;
     if (name == "choose") return checkedKeys(command, {"cmd", "request"}) ? choose(command) : keyError_;
@@ -67,7 +71,7 @@ class CommandHandler {
       }
     }
     for (JsonPairConst pair : command) {
-      const std::string key = pair.key().c_str();
+      const std::string key(pair.key().c_str(), pair.key().size());
       bool known = false;
       for (const char* allowed : keys) known = known || key == allowed;
       if (!known) {
@@ -80,7 +84,8 @@ class CommandHandler {
 
   std::string config(JsonObjectConst command) {
     Method method = Method::Cost;
-    if (!command["method"].is<const char*>() || !elevator::parseMethod(command["method"].as<const char*>(), method)) {
+    std::string method_name;
+    if (!JsonCodec::readString(command["method"], method_name) || !elevator::parseMethod(method_name, method)) {
       return JsonCodec::error("method must be one of cost, round_robin, nearest");
     }
     FleetConfig fleet_config;
@@ -118,9 +123,12 @@ class CommandHandler {
     Request request;
     std::string reply;
     if (!readRequest(command, request, reply)) return reply;
-    if (!command["elevator_id"].is<const char*>()) return JsonCodec::error("elevator_id must be a string");
+    std::string elevator_id;  // "E1\u0000x" is an unknown car, as in Python
+    if (!JsonCodec::readString(command["elevator_id"], elevator_id)) {
+      return JsonCodec::error("elevator_id must be a string");
+    }
     std::string error;
-    if (!controller_.commit(request, command["elevator_id"].as<const char*>(), error)) return JsonCodec::error(error);
+    if (!controller_.commit(request, elevator_id, error)) return JsonCodec::error(error);
     return kOk;
   }
 
@@ -137,11 +145,12 @@ class CommandHandler {
   // Planner unit equivalence: no configuration needed, only an anchor and two passenger lists.
   std::string plan(JsonObjectConst command) {
     const JsonObjectConst anchor_json = command["anchor"];
-    const int direction = anchor_json["direction"].as<int>();
-    if (!anchor_json["floor"].is<int>() || !anchor_json["stopped"].is<bool>() || (direction != 1 && direction != -1)) {
+    const JsonVariantConst direction = anchor_json["direction"];
+    if (!isStrictInt(anchor_json["floor"]) || !anchor_json["stopped"].is<bool>() || !isStrictInt(direction) ||
+        (direction.as<int>() != 1 && direction.as<int>() != -1)) {
       return JsonCodec::error("anchor must be {\"floor\": int, \"direction\": 1 or -1, \"stopped\": bool}");
     }
-    const Anchor anchor{anchor_json["floor"].as<int>(), direction, anchor_json["stopped"].as<bool>()};
+    const Anchor anchor{anchor_json["floor"].as<int>(), direction.as<int>(), anchor_json["stopped"].as<bool>()};
     std::vector<PlanPassenger> riders;
     std::vector<PlanPassenger> waiting;
     std::string error;
@@ -158,18 +167,20 @@ class CommandHandler {
   // One HTTP request for the fake ESP (design 7.1): the router's reply is returned as text in "body", so
   // the Python server sends exactly the bytes the firmware would send.
   std::string http(JsonObjectConst command) {
-    for (const char* key : {"method", "path", "query", "body"}) {
-      if (!command[key].is<const char*>()) return JsonCodec::error(std::string(key) + " must be a string");
+    // Read with their lengths, so a NUL inside a path or body reaches the router as the firmware would see it.
+    std::string parts[4];
+    const char* const keys[4] = {"method", "path", "query", "body"};
+    for (size_t i = 0; i < 4; ++i) {
+      if (!JsonCodec::readString(command[keys[i]], parts[i])) {
+        return JsonCodec::error(std::string(keys[i]) + " must be a string");
+      }
     }
-    const HttpReply reply = router_.route(command["method"].as<const char*>(), command["path"].as<const char*>(),
-                                          command["query"].as<const char*>(), command["body"].as<const char*>());
+    const HttpReply reply = router_.route(parts[0], parts[1], parts[2], parts[3]);
     JsonDocument doc;
     doc["ok"] = true;
     doc["status"] = reply.status;
     doc["body"] = reply.body;
-    std::string text;
-    serializeJson(doc, text);
-    return text;
+    return JsonCodec::toJson(doc);
   }
 
   static bool readPassengers(JsonVariantConst value, std::vector<PlanPassenger>& out, std::string& error) {
@@ -178,12 +189,13 @@ class CommandHandler {
       return false;
     }
     for (JsonVariantConst item : value.as<JsonArrayConst>()) {
-      if (!item["pid"].is<const char*>() || !item["src"].is<int>() || !item["dst"].is<int>() ||
-          !item["seq"].is<long long>() || item["src"].as<int>() == item["dst"].as<int>()) {
+      std::string pid;
+      if (!JsonCodec::readString(item["pid"], pid) || !isStrictInt(item["src"]) || !isStrictInt(item["dst"]) ||
+          !item["seq"].is<long long>() || item["seq"].is<bool>() || item["src"].as<int>() == item["dst"].as<int>()) {
         error = "each passenger must be {\"pid\": str, \"src\": int, \"dst\": int (!= src), \"seq\": int}";
         return false;
       }
-      out.push_back(PlanPassenger{item["pid"].as<const char*>(), item["src"].as<int>(), item["dst"].as<int>(),
+      out.push_back(PlanPassenger{pid, item["src"].as<int>(), item["dst"].as<int>(),
                                   static_cast<int64_t>(item["seq"].as<long long>())});
     }
     return true;

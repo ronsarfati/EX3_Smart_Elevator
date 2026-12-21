@@ -23,12 +23,24 @@ bool Controller::configure(const FleetConfig& config, Method method, std::string
 }
 
 bool Controller::onState(const StateMsg& state, bool& duplicate, std::string& error) {
-  if (!requireConfigured(error) || !checkTime(state.time_ms, error)) {
+  duplicate = false;
+  if (!requireConfigured(error)) {
     ++errors_;
     return false;
   }
+  // An exact repeat of the car's last report is a duplicate, ignored as in Python CarModel.apply_state,
+  // before the time-order rule: a resent report is not "older than the last message" (other messages may
+  // have arrived in between) and must not be counted as an error. It changes neither the model nor the clock.
   const CarModel* car = allocator_->fleet().car(state.elevator_id);
-  duplicate = car != nullptr && car->isDuplicate(state);
+  if (car != nullptr && car->isDuplicate(state)) {
+    duplicate = true;
+    ++states_;
+    return true;
+  }
+  if (!checkTime(state.time_ms, error)) {
+    ++errors_;
+    return false;
+  }
   if (!allocator_->onState(state, error)) {
     ++errors_;
     return false;

@@ -43,7 +43,8 @@ class Controller {
   const FleetModel& fleet() const { return allocator_->fleet(); }
 
   // Applies a validated state report; duplicate = exact copy of this car's last report (ignored by the
-  // model). Rejected when not configured, for an unknown car, or older than the last message.
+  // model, accepted even if older than the last message). Rejected when not configured, for an unknown
+  // car, or older than the last message.
   bool onState(const StateMsg& state, bool& duplicate, std::string& error);
   // Equivalence entry points (alloc_cli choose/commit): plain allocator calls, no idempotency.
   bool choose(const Request& request, Decision& out, std::string& error) const;
