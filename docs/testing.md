@@ -14,7 +14,8 @@ implementation task in [`design.md`](design.md) §12. `R<n>`: [`requirements.md`
 - **Deterministic runs**: the simulated clock never reads real time (D10, D23) and all random values come from
   the seed (R40, D20), so every test is repeatable.
 - **Tests run without the board**: the fake ESP runs the real C++ code on the PC (D29). Only the last layer needs
-  the ESP32; it was run on 21/12/2026 and recorded in `results/board_test/`.
+  a board: it is automated when `ESP_ADDR` is set (skipped otherwise) and can target the fake ESP too; the real
+  ESP32 run of 21/12/2026 is recorded in `results/board_test/`.
 - **Nothing to install**: tests use the standard library `unittest` (D26).
 
 ## 2. Layers
@@ -26,7 +27,7 @@ flowchart LR
   I --> E["4. Python / C++ equivalence<br/>recorded message sequences"]
   E --> L["5. Link<br/>fake ESP over HTTP, fallback"]
   L --> F["6. Firmware build<br/>optional, arduino-cli"]
-  F --> B["7. Board<br/>real ESP32-C6, run --esp"]
+  F --> B["7. Board<br/>ESP32-C6 or fake ESP, ESP_ADDR"]
 ```
 
 | # | Layer | What it proves | Where | Needs |
@@ -37,14 +38,15 @@ flowchart LR
 | 4 | **Equivalence** | the C++ code gives identical tables, plans, decisions and car models as Python, on recorded and random sequences; the C++ JSON codec accepts and rejects the same inputs; no memory error under sanitizers | `tests/equivalence/` | C++ compiler |
 | 5 | **Link** | the HTTP protocol, idempotency, error codes, the ESP client and the PC fallback | `tests/link/test_fake_esp_http.py`, `test_esp_allocator.py` | C++ compiler |
 | 6 | **Firmware build** | the sketch compiles for the ESP32-C6 and fits in flash; a missing `secrets.h` fails with a clear message; `secrets.h` is ignored by git | `tests/link/test_firmware_build.py` | `arduino-cli` + `esp32:esp32` core, `FIRMWARE_BUILD=1` (the git checks always run) |
-| 7 | **Board** | the real ESP32 takes every decision of a run, identical to the PC's; round-trip time is measured | manual run, recorded in `results/board_test/` ([`results.md`](results.md) §6) | ESP32 flashed, laptop on its WiFi |
+| 7 | **Board** | the board takes every decision identical to the Python core (recorded sequences and a `run --esp`); round-trip time is measured; fallback when unplugged (manual) | `tests/link/test_board_replay.py` (`BoardDriver`); scripted real-board run recorded in `results/board_test/` ([`results.md`](results.md) §6) | `ESP_ADDR` set (board flashed and laptop on its WiFi, or the fake ESP); `ESP_UNPLUG_TEST=1` for the unplug test |
 
 Layers 4 and 5 are **skipped with a visible reason** if no C++ compiler is found (D29); the two compile tests of
-layer 6 are skipped unless `FIRMWARE_BUILD=1`. Layer 7 is a documented manual procedure, not an automated test
-(design §12 T21 as built).
+layer 6 are skipped unless `FIRMWARE_BUILD=1`. The three tests of layer 7 are skipped unless `ESP_ADDR` is set;
+the unplug test also needs `ESP_UNPLUG_TEST=1` and a person unplugging the board (design §12 T21).
 
-Test count (last full run, 21/12/2026): **568 tests** (unit 403, integration 63, equivalence 59, link 43),
-`OK (skipped=2)`, the two skips being the firmware compilations.
+Test count (last full run, 21/12/2026, `python3 -m unittest discover -s tests -t . -v`): **572 tests** (unit 403,
+integration 64, equivalence 59, link 46), `OK (skipped=5)`: the two firmware compilations and the three board
+tests.
 
 ### 2.1 Golden values (D30, design §2.15)
 
@@ -97,7 +99,7 @@ It stops at the first difference and reports the line, the field and both values
 | `test_cpp_planner.py`, `test_cpp_tables.py` | stop planner alone on the annex A table and 500 seeded random inputs (T16); motion tables of the test configurations |
 | `test_cpp_validation.py`, `test_cpp_extra.py` | the C++ configuration and message validation rejects the same invalid inputs as Python (shared fixtures); JSON edge cases (rounding to ms, BOM, NaN, duplicates, integers beyond 64 bits, deep nesting, Unicode); `alloc_cli` process errors and build behaviour |
 
-### 2.4 Link (layer 5) and board (layer 6)
+### 2.4 Link (layer 5), firmware build (layer 6) and board (layer 7)
 
 - Fake ESP (`python -m elevator fake-esp`): every route of the ESP API is tested over real HTTP (design §7.2):
   200/400/409 replies, exact `Response` keys, a repeated `request_id` answered identically and not committed
@@ -108,10 +110,24 @@ It stops at the first difference and reports the line, the field and both values
   (D10, T19).
 - Firmware build (`FIRMWARE_BUILD=1`): `arduino-cli compile` of a temporary copy with `secrets.example.h`
   succeeds and fits in flash; without `secrets.h` the build fails with the expected `#error`.
-- Board (manual, 21/12/2026): `run --esp 192.168.4.1` on 50 requests: 50 answers from the board, 0 mismatch with
-  the parallel PC copy (live equivalence, D10), `output.csv` byte-identical (`cmp`) to the PC-only run, mean round
-  trip 20.4 ms, max 110.3 ms; `/status` reports 0 errors. Procedure and figures: [`results.md`](results.md) §6.
-  The fallback was verified with the fake ESP (above), not by unplugging the board.
+- Board tests (`tests/link/test_board_replay.py`, T21), run when `ESP_ADDR` names a board or a fake ESP:
+  - `BoardReplayTest`: 4 recorded sequences (the three methods, example and skip-floor buildings) replayed on
+    `PythonCoreDriver` and `BoardDriver`; zero difference in any decision (car, `overflow`, every car's cost,
+    distance, arrival, queue). `BoardDriver` uses `POST /config`, `/state`, `/request` and reads the full decision
+    from `GET /status` (`last_decision`); the board cannot report its car models, so snapshots and tables are not
+    compared, and it commits its own choice (a different choice shows up as a decision difference);
+  - `BoardRunTest`: `run --esp` on 50 generated requests (`up_peak`, seed 42) writes an `output.csv` identical to
+    the local run, with 0 mismatches; the round trip is printed;
+  - `BoardUnplugTest` (manual, `ESP_UNPLUG_TEST=1`): unplugging the board during a 300-request run leads to the PC
+    fallback and the run completes.
+
+  These tests were run against the fake ESP (`ESP_ADDR=127.0.0.1:<port>`): 2 passed, unplug test skipped. They
+  have not been run against the real board.
+- Real board (scripted run, 21/12/2026): `run --esp 192.168.4.1` on 50 requests: 50 answers from the board,
+  0 mismatch with the parallel PC copy (live equivalence, D10), `output.csv` byte-identical (`cmp`) to the PC-only
+  run, mean round trip 20.4 ms, max 110.3 ms; `/status` reports 0 errors. Evidence in `results/board_test/`,
+  procedure and figures in [`results.md`](results.md) §6. The fallback was verified with the fake ESP (above), not
+  by unplugging the board.
 
 ### 2.5 GUI
 
@@ -142,7 +158,7 @@ each car's cost is shown, the banner turns orange on fallback.
 | R17 (complete simulation) | golden; invariants |
 | R19 (GUI) | GUI API and static tests; manual checklist |
 | R21, R22, R60-R62 (output format, stops) | golden (byte-exact); invariants (row order, floors, 3 rows) |
-| R23-R25 (allocation on the ESP, link) | equivalence; link; firmware build; real-board run (`results/board_test/`) |
+| R23-R25 (allocation on the ESP, link) | equivalence; link; firmware build; board tests (`test_board_replay.py`, `ESP_ADDR`); real-board run (`results/board_test/`) |
 | R27, R28 (destination dispatch, grouping) | unit: planner (annex A cases, property test); cost |
 | R36-R43, R64-R71 (contract validation) | unit: one failing test per rule; C++ shared fixtures |
 | R40 (seed) | unit: sampler, generator; invariants (same seed → same output) |
@@ -162,7 +178,12 @@ python3 -m unittest discover -s tests/unit -t .                         # one la
 FIRMWARE_BUILD=1 python3 -m unittest tests.link.test_firmware_build -v  # firmware compilation (about 30 s, warm cache)
 python3 -m pytest -q                                                    # same tests, if pytest is installed
 ```
-Board run: commands of [`results.md`](results.md) §6, laptop joined to the board's access point.
+Board tests (laptop joined to the board's access point; with the fake ESP use `ESP_ADDR=127.0.0.1:8080`):
+```
+ESP_ADDR=192.168.4.1 python3 -m unittest tests.link.test_board_replay -v
+ESP_ADDR=192.168.4.1 ESP_UNPLUG_TEST=1 python3 -m unittest tests.link.test_board_replay.BoardUnplugTest -v   # manual: unplug during the run
+```
+Scripted real-board run: commands of [`results.md`](results.md) §6.
 
 C++ tests build `build/alloc_cli` automatically when a compiler (`$CXX`, `clang++`, `c++` or `g++`) is found
 (design §5.7, `CppBuilder`).

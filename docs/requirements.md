@@ -4,7 +4,7 @@
 
 | Code | Source | Status |
 |---|---|---|
-| S | Assignment statement: `docs/assignment.pdf`. `L<n>` = line of `docs/assignment_text.txt`; `TD<n>` = To Do item | Binding |
+| S | Assignment statement (course material, **not published** in this repository, D33). `S L<n>` = line `n` of the plain-text copy of the course statement used during the analysis; `TD<n>` = To Do item | Binding |
 | K | Shared class contract: `docs/contract/CONTRACT.md`. `K§<n>` = section | Answers TD6 ("agreed upon through the class"). A classmate reports that the professor approved it; **not verified** |
 | C | Class discussion | Context only, **not binding** |
 
@@ -112,8 +112,8 @@ The statement has no Q&A section and no footnotes. Its "Guidelines" section is e
 
 ### 1F. Project facts given by the student
 
-- Works alone. Deadline mid-January 2027, exact day unconfirmed. Submission channel unknown.
-- ESP32 board expected the week of 20 December 2026; model unknown.
+- Works alone. Deadline: 27/12/2026 (announced on 21/12/2026).
+- ESP32 board received the week of 20 December 2026: Waveshare ESP32-C6-Zero (ESP32-C6, WiFi; D28).
 
 ## 2. Priorities
 
@@ -137,7 +137,7 @@ The statement gives no grading weights and names no "main feature". What it does
 9. TD8, TD10: simulation, output file, GUI (R17 to R19, R21, R22, R44 to R63).
 10. TD11: ESP allocation and wireless link (R23 to R25, R39, R49 to R56). The real board is needed only from here.
 11. TD12: run the experiments and write the results (R26).
-12. Submit, once the channel and date are known (Q3).
+12. Submit by 27/12/2026 (Q3).
 
 ## 4. Traps
 
@@ -181,29 +181,51 @@ The statement gives no grading weights and names no "main feature". What it does
 
 Local files: `docs/contract/CONTRACT.md` (Hebrew), `docs/contract/elevator-contract.schema.json`, `docs/contract/example.config.json`. The two JSON files match the copies inside `CONTRACT.md`.
 
-## 6. Open questions (not resolved here)
+## 6. Open questions and their status at submission
+
+Each question is followed by how it was settled. No answer from the professor is recorded; the decisions cited
+were validated by the student ([`decisions.md`](decisions.md), mapping in its section 7).
 
 **Statement**
 - **Q1** "Guidelines" contains only an empty item "1.". Is content missing, or is there a newer version?
+  *Status at submission:* Not answered; the statement was used as published, with its empty "Guidelines" item.
 - **Q2** Are the three "Features" mandatory, or background? In particular: input device (R29), sensors with no contract field (speed, vibrations, door obstructions: R30), "AI" (R32).
+  *Status at submission:* D9: destination entry, grouping and simulated position/speed/load/door sensors built, plus a "door blocked" button; vibrations, keycard, app and prediction documented only; no machine learning (D6).
 - **Q3** Exact deadline, submission channel, what to submit, and whether there is a demo or presentation?
+  *Status at submission:* Deadline 27/12/2026, given by the student (section 1F). Demo plan and cut order: D14. Channel: outside this repository.
 - **Q4** "The best method" (TD3): must several methods be compared (FCFS, SCAN and DD, as in the picture)? Which baselines?
+  *Status at submission:* D12: three allocation methods (cost, round robin, nearest) compared on 4 profiles × 2 loads × 20 seeds; FCFS and SCAN explained, not raced.
 - **Q5** Is "overall waiting time" a sum or an average? Is fairness (longest wait) considered? Is there a response-time limit for "real time"?
+  *Status at submission:* D12: mean total time per passenger (same ranking as the sum), with 95th percentile and maximum reported; D10: simulated clock stops during a decision, round-trip target under 500 ms.
 
 **Contract**
 - **Q6** Where do generator parameters (arrival rate, number of requests, duration, traffic profile) go, since the JSON has none and extra keys are forbidden?
+  *Status at submission:* D5, D19: contract unchanged; optional separate traffic file (`profile`, `duration_s`, `num_requests`).
 - **Q7** Full car (R54): the new ID restarts the clock and leaves the first request without `PICKUP`/`DROPOFF`, against "three rows per request" (R61). How are such passengers counted, and when is the new request sent?
+  *Status at submission:* D8, D17: new ID `<id>-retry<n>` when the full car departs; total time counted from the first `ASSIGN`; refusals reported.
 - **Q8** `max_weight_kg` is required, but no passenger weight exists. How is it applied?
+  *Status at submission:* D18: constant 75 kg per passenger.
 - **Q9** "Same seed, same run in any simulator" (K§4): no random algorithm or draw order is specified, and languages differ. What level of reproducibility is expected?
+  *Status at submission:* D20: same seed gives the same run in this simulator; exchanging `requests.csv` is the cross-simulator solution.
 - **Q10** `Response` does not say where the stops go in the queue. Who orders the stops, the simulator or the algorithm?
+  *Status at submission:* D7: the algorithm and the simulator apply the same sweep rule (annex A of `decisions.md`).
 - **Q11** Messages have no `type` field, and no transport, framing or acknowledgement is defined. How are they told apart on the wireless link?
+  *Status at submission:* D11: HTTP, one route per message type, contract objects sent unchanged.
 - **Q12** "A line for each stop" (TD10) versus one row per passenger per event (K§12): is the contract's reading accepted?
+  *Status at submission:* D24: one row per passenger per event, as in K§12; rows sharing car, floor and time form one stop.
 - **Q13** Row order of `output.csv`, number of decimals, and numeric or text order for equal-time `request_id` are not specified.
+  *Status at submission:* D24 (time order, then order of occurrence, 3 decimals) and D19 (IDs in time order, so text and numeric order agree).
 - **Q14** Expected behavior when a file or message breaks a rule (R36, R64 to R71): reject the whole file, or skip the row?
+  *Status at submission:* D25: an invalid file is rejected as a whole with every error listed; an invalid message gets HTTP 400.
 - **Q15** When is `ElevatorState` sent (period or events)?
+  *Status at submission:* D15: two state messages per stop (doors fully open; departure or idle).
 - **Q16** What happens when a passenger arrives while doors are open or closing, and do exits come before entries?
+  *Status at submission:* D21: exits first, then entries; a passenger assigned while doors are open boards at once; closing doors reopen.
 - **Q17** Is the professor's approval of the contract confirmed, and is this its final version (it has no version number)?
+  *Status at submission:* D5: contract used unchanged; the professor's approval is still reported by a classmate only, not verified.
 
 **Hardware**
 - **Q18** Which ESP32 model, and does it support the chosen link? BLE or WiFi: any preference from the course?
+  *Status at submission:* D2, D11, D28: WiFi with the board's own access point; board Waveshare ESP32-C6-Zero.
 - **Q19** What if the ESP is disconnected or does not answer in time?
+  *Status at submission:* D10: the PC runs the same algorithm in parallel and takes over after 1 s plus one retry, with a visible "PC fallback" banner.

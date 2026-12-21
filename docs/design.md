@@ -10,7 +10,9 @@ implementation added or changed something: C++ flags `-fno-exceptions -fno-rtti`
 `esp32:esp32:esp32c6:CDCOnBoot=cdc` with vendored ArduinoJson (§3, §9), `core/phase.py` (§3, §5.4), refusal
 metrics and `RETRY_BUG_GUARD` (D8 refinement, §2.11, §2.14), GUI restart panel (`ScenarioCatalog`,
 `GET /api/options`, `POST /api/reset`, §4.4, §5.8, §7.3), constructor options of `EspAllocator` and
-`FakeEspServer` (§5.7), and the real-board test done with `run --esp` instead of a `BoardDriver` replay (§12 T21).
+`FakeEspServer` (§5.7), and the board tests of §12 T21: `BoardDriver` (§4.4, §5.7) with
+`tests/link/test_board_replay.py`, skipped unless `ESP_ADDR` is set (run against the fake ESP), plus the scripted
+real-board run recorded in `results/board_test/`.
 
 Conventions used everywhere below:
 - **Time is an integer number of milliseconds** (`*_ms`, 64-bit) inside every program (D16). Seconds appear only
@@ -390,7 +392,7 @@ elevator/                      Python package, standard library only, Python >= 
            esp_allocator.py    EspAllocator
            cpp_process.py      CppBuilder, CppCoreProcess
            fake_esp.py         FakeEspServer
-           replay.py           CoreDriver, PythonCoreDriver, CppCoreDriver, SequenceReplayer
+           replay.py           CoreDriver, PythonCoreDriver, CppCoreDriver, BoardDriver, SequenceReplayer
   gui/     session.py          LiveSession
            scenarios.py        Scenario, ScenarioCatalog
            snapshot.py         snapshot helpers (car, waiting, decision, row dicts), LiveMetrics
@@ -944,6 +946,10 @@ classDiagram
   class CppCoreDriver {
     +CppCoreDriver(process: CppCoreProcess)
   }
+  class BoardDriver {
+    +BoardDriver(link: HttpEspLink)
+    +round_trips_ms: List~float~
+  }
   class SequenceReplayer {
     +SequenceReplayer(reference: CoreDriver, candidate: CoreDriver)
     +replay(lines: Sequence~dict~) ReplayReport
@@ -985,6 +991,8 @@ classDiagram
   CoreDriver <|.. PythonCoreDriver
   CoreDriver <|.. CppCoreDriver
   CppCoreDriver o-- CppCoreProcess
+  CoreDriver <|.. BoardDriver
+  BoardDriver o-- HttpEspLink
   PythonCoreDriver *-- FleetAllocator
   SequenceReplayer o-- CoreDriver
   LiveSession *-- SimulationEngine
@@ -1211,6 +1219,7 @@ Load and profile come from the file name `<profile>_<load>.json` in `--traffic-d
 | `CoreDriver` (Protocol) | one target of a replay | `configure(method: str, raw_config: dict) -> None`; `state(state: dict) -> None`; `decide(request: dict, committed: str) -> dict` (decision wire, then commit of `committed`); `snapshot() -> list[dict] \| None`; `tables() -> list[dict] \| None` | `ElevatorError` |
 | `PythonCoreDriver` | `make_allocator(method)` | as `CoreDriver` | - |
 | `CppCoreDriver` | `alloc_cli` commands `config/state/choose/commit/snapshot/tables` | as `CoreDriver` | `CppCoreError` |
+| `BoardDriver` | the board (or the fake ESP) through the HTTP API of §7.2 (T21): `POST /config`, `POST /state`, `POST /request`, then the full decision read from `GET /status` (`last_decision`) | `BoardDriver(link: HttpEspLink)`; `CoreDriver` methods; `round_trips_ms -> list[float]` (one per `POST /request`). `decide` ignores `committed`: the board commits its own choice, so a different choice shows up as a decision difference. `snapshot()` and `tables()` return `None` (not exposed by the board, not compared) | `EspLinkError`; `InvalidResponseError` if `last_decision` is not for this request or disagrees with the `/request` reply |
 | `SequenceReplayer` | replay §7.4 lines on two drivers, compare after each line | `SequenceReplayer(reference: CoreDriver, candidate: CoreDriver)`; `replay(lines: Sequence[dict]) -> ReplayReport` (`ok: bool`, `steps: int`, `first_difference: str \| None`) | - |
 
 ### 5.8 GUI (`elevator/gui/`, `web/`)
@@ -1590,7 +1599,7 @@ Order: Python simulator and experiments (T1-T13), GUI (T14-T15), C++ port + fake
 | **T18** HTTP router + fake ESP + `fake-esp` command | ESP API on the PC | `http_router.*`, `alloc_cli.cpp` (`http`), `remote/fake_esp.py`, `cli.py`, `tests/link/test_fake_esp_http.py` | 5.7, 7.2 | each row of 7.2 tested over real HTTP: config 200/400, request 200 with exact `Response` keys, duplicate request same answer and `duplicates` = 1, same ID other body 400, 409 before config, state duplicate, status counters, 404/405 | R24, R25, R39, D10, D11, D25, D29 |
 | **T19** ESP client + `--esp` | `HttpEspLink`, `EspAllocator`, wiring in `run` and `serve`, banner data | `remote/esp_link.py`, `remote/esp_allocator.py`, `cli.py`, `gui/session.py`, `tests/link/test_esp_allocator.py` | 5.7 | with the fake ESP: `run --esp` output identical to the local run and 0 mismatches; fake ESP configured with another method (test hook): ESP choices followed, mismatches counted; `--delay-ms 1500`: fallback after 1 s + retry, run completes, `mode == pc_fallback`; `--stop-after 3`: fallback at request 4; RTT stats present | R23-R25, D10, D11, D14 |
 | **T20** Firmware sketch | ESP32 application | `firmware/elevator_esp32/elevator_esp32.ino`, `secrets.example.h`, `firmware/README.md` (flash steps, `arduino-cli` command of section 3, how to join the AP) | 5.9 | review: sketch contains only WiFi/WebServer glue and calls `HttpRouter::route`; `secrets.h` is ignored by git; no compilation is required before the board is available. When the board arrives: compiles with `arduino-cli`, `curl` on each route of 7.2 behaves like the fake ESP. As built (21/12/2026): compiles without warning for `esp32:esp32:esp32c6:CDCOnBoot=cdc` (90 % of flash); optional check `FIRMWARE_BUILD=1 python3 -m unittest tests.link.test_firmware_build` | R23-R25, D2, D11, D28, D33 |
-| **T21** Board tests | run on the real board and RTT | as built: no `BoardDriver` nor `test_board_replay.py`; manual run recorded in `results/board_test/` (`docs/results.md` §6) | 5.7 | `run --esp 192.168.4.1` completes with every decision from the board, 0 mismatch with the parallel PC copy (live equivalence, D10), `output.csv` byte-identical to the PC-only run, RTT reported; done on 21/12/2026 with 50 requests. Fallback covered by the fake-ESP link tests (T19) | R23-R25, D10, D14, D30 |
+| **T21** Board tests | run on the real board and RTT | `BoardDriver` in `elevator/remote/replay.py`; `tests/link/test_board_replay.py` (3 tests, skipped unless `ESP_ADDR` is set; the unplug test also needs `ESP_UNPLUG_TEST=1`); scripted real-board run recorded in `results/board_test/` (`docs/results.md` §6) | 5.7 | recorded sequences replayed on `PythonCoreDriver` and `BoardDriver` with zero decision difference, and `run --esp` writes an `output.csv` identical to the local run with 0 mismatches (both passed against the fake ESP, not yet run against the board); real board, scripted run of 21/12/2026: 50 requests, every decision from the board, 0 mismatch with the parallel PC copy (live equivalence, D10), `output.csv` byte-identical to the PC-only run, RTT reported. Fallback covered by the fake-ESP link tests (T19) and the manual unplug test | R23-R25, D10, D14, D30 |
 
 Documentation tasks (`problem.md`, `allocation.md`, `parameters.md`, `testing.md`, `results.md`, `README.md`, D31)
 are done by the documentation writer from this design and are not listed here.

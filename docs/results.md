@@ -152,6 +152,10 @@ curl -s http://192.168.4.1/status
 retry) is covered by the automated link tests with the fake ESP (`tests/link/test_esp_allocator.py`); it was
 not part of the recorded board run.
 
+The same checks are also automated in `tests/link/test_board_replay.py` (`BoardDriver`, skipped unless
+`ESP_ADDR` is set; [`testing.md`](testing.md) §2.4). They were added after the recorded board run and have been
+run against the fake ESP only; the real-board evidence is the recorded run above.
+
 ## 7. Limits
 
 - **Greedy and online.** Each call is assigned once, to the car with the least added time for the passengers

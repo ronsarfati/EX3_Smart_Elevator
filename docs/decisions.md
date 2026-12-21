@@ -1,12 +1,13 @@
 # Ex3 decisions: smart elevator system
 
 `R<n>` and `Q<n>` refer to `docs/requirements.md`; `K§<n>` to `docs/contract/CONTRACT.md`; `TD<n>` to the statement's To Do items.
-Status: `VALIDATED` = accepted by the student (D1-D6 on 17/12/2026, D7-D33 on 20/12/2026). `PROPOSED` = waiting for the student's answer.
-**[ASK]** = worth asking the professor (list in section 6). Entries are ordered by importance.
+Status: `VALIDATED` = accepted by the student (D1-D6 on 17/12/2026, D7-D33 on 20/12/2026). Every decision below is validated.
+**[ASK]** = was worth asking the professor (list and status in section 6). Entries are ordered by importance.
+"As built" notes record how the implementation applied a decision, without changing it.
 
-## 1. Decisions that need the student's judgement
+## 1. Decisions that needed the student's judgement (all validated on 20/12/2026)
 
-| # | Question | Proposed answer | What changes if you disagree |
+| # | Question | Answer | What a different answer would have changed |
 |---|---|---|---|
 | D7 | In what order does a car serve its stops? | Sweep: finish the current direction, then reverse; everyone waiting at a stop boards | Results, both implementations, all test data |
 | D8 | What happens to passengers refused by a full car? | New request ID when the car leaves; time is still counted from the original call | The main metric under heavy traffic |
@@ -17,7 +18,7 @@ Status: `VALIDATED` = accepted by the student (D1-D6 on 17/12/2026, D7-D33 on 20
 | D13 | What does the GUI show? | One animated building, live request entry, and a results chart | GUI workload |
 | D14 | What is the minimum for the demo, and what is cut first? | Simulator, 3 methods, output file, GUI and ESP link; extras are cut in a fixed order | Planning |
 
-D15 to D33 are technical defaults that can be accepted in bulk.
+D15 to D33 are technical defaults, accepted in bulk by the student on 20/12/2026.
 
 ## 2. Already validated
 
@@ -30,9 +31,9 @@ D15 to D33 are technical defaults that can be accepted in bulk.
 | D5 | Contract and generator settings | Extend the JSON; separate file | Contract unchanged; generator settings in a small separate file | R14, R36 | D19 | VALIDATED |
 | D6 | "AI" and sensors | Machine learning; rules | No machine learning; simulated sensors; several traffic profiles | R30, R32, read as background features (Q2) | D9, D12 | VALIDATED |
 
-## 3. Key proposals
+## 3. Key decisions
 
-| D | Question | Options considered | PROPOSED choice | Justification | Impact | Status |
+| D | Question | Options considered | Choice | Justification | Impact | Status |
 |---|---|---|---|---|---|---|
 | D7 | **Stop order** (Q10): who orders the stops, and how? | (a) Sweep (directional collective). (b) Cheapest insertion of `src` and `dst`. (c) FCFS | (a), exact rule in **annex A**. The simulator and the algorithm both apply it. The queue is **recomputed from scratch** from the passenger list, never patched. Boarding ignores direction: at a stop, everyone assigned to this car and waiting there boards | K§10 returns only a car ID while the algorithm "updates its internal queues", so both sides need one shared rule. (a) uses integers only, so two languages agree; (b) depends on cost ties and can keep postponing a passenger; (c) wastes travel. Boarding without direction fits a `queue` of plain floors (R51) | `StopPlanner` in both languages; best-tested unit of the project. Another group's simulator may order stops differently: then estimates are approximate, but answers stay valid | VALIDATED |
 | D8 | **Full car** (Q7) **[ASK]** | (a) Follow the contract and link the IDs. (b) Keep the passenger waiting under the old ID. (c) Assume it never happens | (a). When the full car **departs**, the simulator sends a new request `<id>-retry1` (then `-retry2`...). Passenger total = last `DROPOFF` − **first** `ASSIGN`. The number of retries is reported. The abandoned ID keeps its single `ASSIGN` row | R54 imposes the new ID; R4 counts from the real call, so restarting the clock would flatter bad methods. Sending it earlier would loop: the same full car is still at the floor. Boarding is in assignment order until full | Documented exception to "three rows per request" (R61). When it can happen: see D17. Refinement (20/12→21/12/2026, validated by the student): no abort after 50 refusals; refusals counted and reported (max per passenger, passengers affected); safety guard at 10 000 for bugs only | VALIDATED |
@@ -43,11 +44,11 @@ D15 to D33 are technical defaults that can be accepted in bulk.
 | D13 | **GUI scope** | (a) Replay of `output.csv` only. (b) Live view of one building plus results chart. (c) Three buildings racing side by side | (b): shafts, cars, waiting and riding passengers, stop queues, sensor panel, last decision with the cost of each car, speed control, request form, ESP/PC indicator; static comparison chart from D12 | R19 requires a GUI showing the allocation; showing each car's cost makes the method easy to explain. (c) is attractive but optional | Local Python server, browser asks for the state about 5 times per second | VALIDATED |
 | D14 | **MVP and cut order** **[ASK]** for demo conditions | Everything; MVP then extras | MVP: R6 to R26 with D7 to D13, without extras. Cut first, in order: side-by-side race (not planned), door-blocked button, sensor panel beyond position and load, second test building. Never cut: equivalence test, fallback, documents. Demo: about 5 minutes, live ESP, with the fake ESP and a recorded video as backups | One student, about 4 weeks, everything must be explained orally. Demo format for this exercise is unknown (Q3) | Work plan; the ESP part starts with the fake ESP and does not wait for the board | VALIDATED |
 
-## 4. Technical defaults (can be accepted in bulk)
+## 4. Technical defaults (accepted in bulk on 20/12/2026)
 
 ### 4A. Algorithm and simulation
 
-| D | Question | Options considered | PROPOSED choice | Justification | Impact | Status |
+| D | Question | Options considered | Choice | Justification | Impact | Status |
 |---|---|---|---|---|---|---|
 | D15 | When is `ElevatorState` sent (Q15), and can the algorithm rebuild what it needs? | (a) Periodic. (b) At events. (c) Before each request | (b), exactly two moments per stop: **doors fully open** (`queue[0] == floor`) and **departure, or doors closed with nothing to do** (that floor already removed). Also sends `persons` and `load_kg`. Details in **annex B** | The queue alone is **not** enough: it does not say who waits or who rides. The algorithm knows this from its own assignments. The state adds what it cannot know: real durations. Motion has no randomness, so two events per stop are sufficient, and the phase is readable without extra fields | Boarding durations reach the algorithm only through their effect, after the fact. Queue received ≠ queue planned: counted, and zero in our own tests | VALIDATED |
 | D16 | Ties and numeric differences between Python and C++ | (a) Floats with tolerance. (b) Integer milliseconds. (c) Fixed decimals | (b). Each decimal input is first rounded to 1/1000 (`floor(x*1000+0.5)`), including speed and acceleration. Travel tables per distance are computed once, then rounded to ms. All later sums and comparisons are 64-bit integers. Equal cost: first car in configuration order | A tolerance only moves the problem to its own border. Rounding inputs first also removes differences between JSON parsers. The test compares the tables too, so any difference is visible at its source | Speed or acceleration below 0.001 is rejected. C++ is compiled without fused multiply-add (`-ffp-contract=off`) | VALIDATED |
@@ -61,20 +62,20 @@ D15 to D33 are technical defaults that can be accepted in bulk.
 
 ### 4B. Files and errors
 
-| D | Question | Options considered | PROPOSED choice | Justification | Impact | Status |
+| D | Question | Options considered | Choice | Justification | Impact | Status |
 |---|---|---|---|---|---|---|
 | D24 | `output.csv` (Q12, Q13) | Group by request; chronological | Sorted by time, then by order of occurrence; times with 3 decimals. One row per passenger per event | R60 to R62; rows sharing car, floor and time describe one stop, which answers TD10. 3 decimals keep milliseconds exact; the contract sets no number | Equal-time input rows are accepted in text or numeric order and processed in file order | VALIDATED |
 | D25 | Invalid data (Q14) | Reject all; skip bad rows | Files: reject the whole file before the run, listing every error. Messages: ESP replies HTTP 400; wrong or invalid `Response`: logged, then fallback (D10). GUI entry: refused with a message, run continues | K§2: an unknown key makes the **file** invalid. Silently skipped rows would falsify results | Handwritten validation in both readers; also rejects `true` as a number, NaN and text in numeric fields | VALIDATED |
 
 ### 4C. Technology, tests and deliverables
 
-| D | Question | Options considered | PROPOSED choice | Justification | Impact | Status |
+| D | Question | Options considered | Choice | Justification | Impact | Status |
 |---|---|---|---|---|---|---|
-| D26 | Python dependencies | FastAPI, jsonschema...; standard library | Python 3.11 or later (3.15 installed). Runtime: **standard library only**. Development: `pytest` | Nothing to install for the demo; no risk with a very recent Python; less to explain | Validation handwritten, checked against the contract's example | VALIDATED |
+| D26 | Python dependencies | FastAPI, jsonschema...; standard library | Python 3.11 or later (3.15 installed). Runtime: **standard library only**. Development: `pytest`. As built: the tests use the standard library `unittest` instead, so nothing at all is installed; pytest can still run them ([`testing.md`](testing.md) §5) | Nothing to install for the demo; no risk with a very recent Python; less to explain | Validation handwritten, checked against the contract's example | VALIDATED |
 | D27 | GUI stack | Framework; plain HTML/JS | `http.server` on `127.0.0.1` only; plain HTML, CSS and JavaScript stored in the repository, no CDN | D4 (offline). The browser talks to Python only, never to the ESP | No build step | VALIDATED |
-| D28 | ESP toolchain (Q18) | Arduino; ESP-IDF. PlatformIO; Arduino IDE / `arduino-cli` | Arduino framework, built with the Arduino IDE or `arduino-cli`; one library, ArduinoJson | Simplest, well documented, independent of the Python version. Any ESP32 with WiFi works; ESP32-H2 and P4 have no built-in WiFi | **Check the model when collecting the board.** The algorithm is plain C++ without Arduino code | VALIDATED |
+| D28 | ESP toolchain (Q18) | Arduino; ESP-IDF. PlatformIO; Arduino IDE / `arduino-cli` | Arduino framework, built with the Arduino IDE or `arduino-cli`; one library, ArduinoJson | Simplest, well documented, independent of the Python version. Any ESP32 with WiFi works; ESP32-H2 and P4 have no built-in WiFi | **Check the model when collecting the board** (done: Waveshare ESP32-C6-Zero). The algorithm is plain C++ without Arduino code | VALIDATED |
 | D29 | Fake ESP | Python algorithm behind HTTP; compiled C++ behind HTTP | Small Python HTTP server forwarding messages to the **same C++ code** compiled on the PC; options to delay or stop answering | Tests the real C++ and JSON code, the protocol and the fallback without the board | Needs a C++ compiler on the PC; those tests are skipped, visibly, if absent | VALIDATED |
-| D30 | Testing strategy (TD9) | Unit only; layered | (1) Unit tests: validation, motion, stop order, cost. (2) Golden test: the contract's own example, `R1` picked up at 5.10 and delivered at 22.22. (3) Invariants on random runs: everyone delivered, capacity respected, no negative wait. (4) Python/C++ equivalence on recorded message sequences. (5) Link tests with the fake ESP, then the board | R20. The golden value was recomputed by hand with D16 and annex B: 22.217 s with the mean boarding time | Recorded sequences are replayed on the real board | VALIDATED |
+| D30 | Testing strategy (TD9) | Unit only; layered | (1) Unit tests: validation, motion, stop order, cost. (2) Golden test: the contract's own example, `R1` picked up at 5.10 and delivered at 22.22. (3) Invariants on random runs: everyone delivered, capacity respected, no negative wait. (4) Python/C++ equivalence on recorded message sequences. (5) Link tests with the fake ESP, then the board | R20. The golden value was recomputed by hand with D16 and annex B: 22.217 s with the mean boarding time | Recorded sequences are replayed on the real board. As built: `tests/link/test_board_replay.py` (`BoardDriver`, skipped unless `ESP_ADDR` is set) has been run against the fake ESP; the real-board evidence is the scripted run in `results/board_test/` ([`results.md`](results.md) §6) | VALIDATED |
 | D31 | Documents | One large file; one per topic | Markdown with Mermaid, in English, in `docs/`: `problem.md` (TD2), `design.md` (TD3, TD4), `allocation.md` (TD5), `parameters.md` (TD6, TD7, TD10), `testing.md` (TD9), `results.md` (TD12), plus `requirements.md`, `decisions.md` and a `README.md` mapping each TD to its file | Each To Do item is easy to find; readable directly on the repository site | R11: every main class has its public methods **and parameters** | VALIDATED |
 | D32 | Repository layout and commands | | `elevator/` (Python), `web/`, `firmware/`, `tests/`, `configs/`, `results/`. Commands: `python -m elevator generate`, `run`, `compare`, `serve` | One command per use | `run` and `serve` accept `--esp <address>` | VALIDATED |
 | D33 | Public repository and secrets | | WiFi password in an ignored `secrets.h`, with `secrets.example.h` committed. No personal data; the request form asks only for floors. Contract copied unchanged and credited to the class. Statement PDF not published | Public repository | Add `secrets.h` to `.gitignore` before the firmware is written | VALIDATED |
@@ -147,7 +148,11 @@ For each allowed car, with `now` = request time:
 5. Full car: may we measure time from the original call although the contract creates a new request? (Q7, D8)
 6. Which ESP32 model is supplied, and is WiFi accepted without restriction? (Q18)
 
-Until answered, work continues with the proposals above.
+**Status at submission.** No answer from the professor is recorded in this repository. Each question was settled
+by the decisions cited above, all validated by the student: D9 (features), D12 (comparison), D5 and D24 with the
+contract unchanged (contract, output format, generator file), D8 (full car), D28 (board: Waveshare ESP32-C6-Zero,
+WiFi). The deadline, 27/12/2026, was given by the student (Q3); the submission channel and demo format are
+outside this repository.
 
 ## 7. Open questions mapped to decisions
 

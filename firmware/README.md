@@ -129,6 +129,22 @@ python3 -m elevator serve --config configs/example.config.json --requests reques
 The simulator sends `POST /config` first (full reset), then each request and state report. If the board does not
 answer within 1 s, after one retry, the simulator continues with the identical Python allocator (D10) and says so.
 
+### Automated board tests (T21)
+
+With the Mac on the board's network, `tests/link/test_board_replay.py` replays recorded message sequences on the
+Python core and on the board (`BoardDriver`) and compares every decision, then checks that `run --esp` writes an
+`output.csv` identical to the local run with 0 mismatches. These tests are skipped unless `ESP_ADDR` is set:
+
+```
+ESP_ADDR=192.168.4.1 python3 -m unittest tests.link.test_board_replay -v
+# manual fallback test: unplug the board while the 300-request run is going
+ESP_ADDR=192.168.4.1 ESP_UNPLUG_TEST=1 python3 -m unittest tests.link.test_board_replay.BoardUnplugTest -v
+```
+
+The same commands work with the fake ESP (`python3 -m elevator fake-esp`, then `ESP_ADDR=127.0.0.1:8080`); they
+have been run that way (2 passed, unplug test skipped). The real-board evidence is the scripted run recorded in
+`results/board_test/` (50/50 answers, 0 mismatches, `docs/results.md` §6).
+
 ### Manual check of each route (§7.2)
 
 The `Content-Type: application/json` header is required: with curl's default form encoding the ESP32 WebServer

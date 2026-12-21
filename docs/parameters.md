@@ -155,6 +155,20 @@ R2,22.983,0,12,E2,PICKUP,0
 R2,40.983,0,12,E2,DROPOFF,12
 ```
 
+Rows grouped into stops, taken from the recorded run `results/board_test/pc/output.csv` (example building, cost
+method, 50 requests; `ASSIGN` rows left out, they are not stops):
+
+| Stop `(elevator_id, floor, time_s)` | Rows of `output.csv` | What happens |
+|---|---|---|
+| `(E1, 0, 33.956)` | `R2,33.956,0,2,E1,PICKUP,0` and `R3,33.956,0,2,E1,PICKUP,0` | one stop, two passengers board |
+| `(E1, 0, 38.510)` | `R4,38.510,0,7,E1,PICKUP,0` | one stop, one passenger boards |
+| `(E1, 2, 49.508)` | `R2,49.508,0,2,E1,DROPOFF,2` and `R3,49.508,0,2,E1,DROPOFF,2` | one stop, two passengers leave |
+| `(E1, 0, 82.579)` | `R5`, `R6`, `R7` `PICKUP` rows at `82.579`, floor 0 | one stop, three passengers board |
+| `(E2, 0, 90.173)` | `R8,90.173,0,13,E2,PICKUP,0` | one stop of the other car |
+
+Over the whole file, the 100 `PICKUP`/`DROPOFF` rows form 72 distinct triples, the value `stops` = 72 in
+`results/board_test/pc/metrics.json`.
+
 Metrics (K§12, R63): wait = `PICKUP − ASSIGN`, ride = `DROPOFF − PICKUP`, **total = `DROPOFF − ASSIGN`**.
 
 ### 4.1 Full car and retry IDs (D8)
