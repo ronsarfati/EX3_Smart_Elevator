@@ -44,7 +44,9 @@
           "p95_total_s": 88.357,
           "max_total_s": 104.226,
           "stops": 62.1,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "round_robin": {
           "passengers": 40.0,
@@ -54,7 +56,9 @@
           "p95_total_s": 107.725,
           "max_total_s": 130.544,
           "stops": 62.1,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "nearest": {
           "passengers": 40.0,
@@ -64,7 +68,9 @@
           "p95_total_s": 154.199,
           "max_total_s": 179.452,
           "stops": 52.4,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         }
       },
       "comparisons": {
@@ -99,7 +105,9 @@
           "p95_total_s": 341.919,
           "max_total_s": 395.174,
           "stops": 128.1,
-          "retries": 85.4
+          "retries": 85.4,
+          "max_retries_per_passenger": 3.2,
+          "passengers_with_retries": 41.05
         },
         "round_robin": {
           "passengers": 150.0,
@@ -109,7 +117,9 @@
           "p95_total_s": 405.626,
           "max_total_s": 460.14,
           "stops": 132.4,
-          "retries": 126.85
+          "retries": 126.85,
+          "max_retries_per_passenger": 4.0,
+          "passengers_with_retries": 51.1
         },
         "nearest": {
           "passengers": 150.0,
@@ -119,7 +129,9 @@
           "p95_total_s": 442.174,
           "max_total_s": 503.377,
           "stops": 131.8,
-          "retries": 152.85
+          "retries": 152.85,
+          "max_retries_per_passenger": 4.4,
+          "passengers_with_retries": 56.6
         }
       },
       "comparisons": {
@@ -154,7 +166,9 @@
           "p95_total_s": 92.966,
           "max_total_s": 111.969,
           "stops": 62.1,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "round_robin": {
           "passengers": 40.0,
@@ -164,7 +178,9 @@
           "p95_total_s": 116.285,
           "max_total_s": 140.232,
           "stops": 60.8,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "nearest": {
           "passengers": 40.0,
@@ -174,7 +190,9 @@
           "p95_total_s": 170.844,
           "max_total_s": 192.418,
           "stops": 48.8,
-          "retries": 0.1
+          "retries": 0.1,
+          "max_retries_per_passenger": 0.1,
+          "passengers_with_retries": 0.1
         }
       },
       "comparisons": {
@@ -209,7 +227,9 @@
           "p95_total_s": 411.465,
           "max_total_s": 607.101,
           "stops": 106.25,
-          "retries": 37.55
+          "retries": 37.55,
+          "max_retries_per_passenger": 3.0,
+          "passengers_with_retries": 21.35
         },
         "round_robin": {
           "passengers": 150.0,
@@ -219,7 +239,9 @@
           "p95_total_s": 512.135,
           "max_total_s": 701.139,
           "stops": 104.65,
-          "retries": 57.1
+          "retries": 57.1,
+          "max_retries_per_passenger": 3.55,
+          "passengers_with_retries": 30.75
         },
         "nearest": {
           "passengers": 150.0,
@@ -229,7 +251,9 @@
           "p95_total_s": 525.913,
           "max_total_s": 681.784,
           "stops": 105.35,
-          "retries": 60.95
+          "retries": 60.95,
+          "max_retries_per_passenger": 3.6,
+          "passengers_with_retries": 32.45
         }
       },
       "comparisons": {
@@ -264,7 +288,9 @@
           "p95_total_s": 91.512,
           "max_total_s": 115.422,
           "stops": 62.8,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "round_robin": {
           "passengers": 40.0,
@@ -274,7 +300,9 @@
           "p95_total_s": 112.112,
           "max_total_s": 132.223,
           "stops": 62.0,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "nearest": {
           "passengers": 40.0,
@@ -284,7 +312,9 @@
           "p95_total_s": 132.257,
           "max_total_s": 158.043,
           "stops": 57.9,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         }
       },
       "comparisons": {
@@ -319,7 +349,9 @@
           "p95_total_s": 267.846,
           "max_total_s": 366.983,
           "stops": 118.75,
-          "retries": 8.75
+          "retries": 8.75,
+          "max_retries_per_passenger": 1.2,
+          "passengers_with_retries": 7.1
         },
         "round_robin": {
           "passengers": 150.0,
@@ -329,7 +361,9 @@
           "p95_total_s": 405.662,
           "max_total_s": 601.048,
           "stops": 117.65,
-          "retries": 32.85
+          "retries": 32.85,
+          "max_retries_per_passenger": 2.4,
+          "passengers_with_retries": 23.35
         },
         "nearest": {
           "passengers": 150.0,
@@ -339,7 +373,9 @@
           "p95_total_s": 434.137,
           "max_total_s": 618.988,
           "stops": 118.95,
-          "retries": 42.75
+          "retries": 42.75,
+          "max_retries_per_passenger": 2.6,
+          "passengers_with_retries": 28.55
         }
       },
       "comparisons": {
@@ -374,7 +410,9 @@
           "p95_total_s": 179.694,
           "max_total_s": 209.587,
           "stops": 65.45,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "round_robin": {
           "passengers": 40.0,
@@ -384,7 +422,9 @@
           "p95_total_s": 186.824,
           "max_total_s": 212.193,
           "stops": 64.65,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         },
         "nearest": {
           "passengers": 40.0,
@@ -394,7 +434,9 @@
           "p95_total_s": 192.992,
           "max_total_s": 221.42,
           "stops": 63.35,
-          "retries": 0.0
+          "retries": 0.0,
+          "max_retries_per_passenger": 0.0,
+          "passengers_with_retries": 0.0
         }
       },
       "comparisons": {
@@ -429,7 +471,9 @@
           "p95_total_s": 795.653,
           "max_total_s": 1012.467,
           "stops": 146.35,
-          "retries": 101.55
+          "retries": 101.55,
+          "max_retries_per_passenger": 4.25,
+          "passengers_with_retries": 51.9
         },
         "round_robin": {
           "passengers": 150.0,
@@ -439,7 +483,9 @@
           "p95_total_s": 817.278,
           "max_total_s": 1017.899,
           "stops": 147.05,
-          "retries": 107.4
+          "retries": 107.4,
+          "max_retries_per_passenger": 4.5,
+          "passengers_with_retries": 53.45
         },
         "nearest": {
           "passengers": 150.0,
@@ -449,7 +495,9 @@
           "p95_total_s": 841.341,
           "max_total_s": 1044.47,
           "stops": 144.6,
-          "retries": 113.35
+          "retries": 113.35,
+          "max_retries_per_passenger": 4.5,
+          "passengers_with_retries": 55.4
         }
       },
       "comparisons": {
