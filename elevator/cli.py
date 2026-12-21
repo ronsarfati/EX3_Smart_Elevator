@@ -121,7 +121,9 @@ def _generate(args: argparse.Namespace) -> int:
         config = config.with_seed(args.seed)
     traffic = load_traffic(Path(args.traffic) if args.traffic else None)
     requests = RequestGenerator(config, traffic).generate()
-    RequestsCsvWriter().write(Path(args.out), requests)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)  # same behaviour as ``run``: missing folders are created
+    RequestsCsvWriter().write(out_path, requests)
     print(f"wrote {len(requests)} requests ({traffic.profile}, seed {config.seed}) to {args.out}")
     return EXIT_OK
 

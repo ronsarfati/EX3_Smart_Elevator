@@ -148,6 +148,9 @@ class CppCoreProcess:
                 bufsize=1,  # line buffered: each command is sent as soon as it is written
             )
         except OSError as exc:
+            # No process will ever write to the temporary file: release it now instead of leaking it.
+            self._stderr.close()
+            self._stderr = None
             raise CppCoreError(f"cannot start {self._binary}: {exc}") from exc
 
     def call(self, command: dict[str, Any]) -> dict[str, Any]:
@@ -189,24 +192,48 @@ class CppCoreProcess:
         return value
 
     def close(self) -> None:
-        """Ask the process to quit, then wait (kill it if it does not stop)."""
+        """Ask the process to quit, then wait (kill it if it does not stop); always releases every pipe."""
         with self._lock:
             process, self._process = self._process, None
-            if process is not None:
-                if process.poll() is None:
-                    try:
-                        assert process.stdin is not None
-                        process.stdin.write('{"cmd":"quit"}\n')
-                        process.stdin.close()
-                        process.wait(timeout=CLOSE_TIMEOUT_S)
-                    except (BrokenPipeError, OSError, subprocess.TimeoutExpired):
-                        process.kill()
-                        process.wait()
-                if process.stdout is not None:
-                    process.stdout.close()
-            if self._stderr is not None:
-                self._stderr.close()
-                self._stderr = None
+            try:
+                if process is not None:
+                    self._stop(process)
+            finally:
+                if self._stderr is not None:
+                    self._stderr.close()
+                    self._stderr = None
+
+    @staticmethod
+    def _stop(process: subprocess.Popen[str]) -> None:
+        """Send ``quit`` to a live process, close its pipes, then wait for it (or kill it after the timeout)."""
+        try:
+            if process.poll() is None and process.stdin is not None:
+                try:
+                    process.stdin.write('{"cmd":"quit"}\n')
+                    process.stdin.flush()
+                except OSError:
+                    pass  # the process is exiting on its own; wait() below collects it either way
+        finally:
+            # Closing stdin is also what tells a live process to stop reading. A pipe to a dead process may
+            # still hold unsent bytes, so close() raises BrokenPipeError while flushing; the file descriptor
+            # is released anyway, and nothing more can be delivered, so that error is expected and dropped.
+            for stream in (process.stdin, process.stdout):
+                CppCoreProcess._close_quietly(stream)
+        try:
+            process.wait(timeout=CLOSE_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    @staticmethod
+    def _close_quietly(stream: IO[str] | None) -> None:
+        """Close a pipe whose other end may already be gone (see ``_stop``)."""
+        if stream is None:
+            return
+        try:
+            stream.close()
+        except OSError:
+            pass
 
     def __enter__(self) -> CppCoreProcess:
         self.start()

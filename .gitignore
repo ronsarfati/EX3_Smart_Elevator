@@ -7,3 +7,9 @@ __pycache__/
 build/
 .pio/
 secrets.h
+# Default outputs of the README quick start (regenerated on demand, never committed)
+/requests.csv
+/output.csv
+results/output.csv
+results/metrics.json
+results/requests.csv

@@ -84,6 +84,12 @@ class GenerateCommandTest(unittest.TestCase):
         self.assertEqual(len(out_a.read_text(encoding="utf-8").splitlines()), 8)
         self.assertNotEqual(out_a.read_bytes(), out_b.read_bytes())
 
+    def test_generate_creates_missing_parent_folders(self) -> None:
+        out = self.dir / "some" / "missing" / "dir" / "x.csv"
+        code = quiet_main("generate", "--config", str(EXAMPLE_CONFIG), "--out", str(out))
+        self.assertEqual(code, 0)
+        self.assertEqual(out.read_text(encoding="utf-8").splitlines()[0], "request_id,time_s,src,dst")
+
     def test_invalid_input_exits_2_with_every_issue(self) -> None:
         traffic = self.dir / "t.json"
         traffic.write_text('{"profile": "rush", "num_requests": 0}', encoding="utf-8")
