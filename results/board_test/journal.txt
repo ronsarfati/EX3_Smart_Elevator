@@ -1,0 +1,17 @@
+== 1. La carte repond ?
+{"configured":false,"method":"cost","requests":0,"duplicates":0,"states":0,"errors":0,"queue_mismatches":0,"persons_mismatches":0,"last_decision":null}
+== 2. Passagers (pointe du matin, 50 demandes)
+wrote 50 requests (up_peak, seed 42) to results/board_test/requests.csv
+== 3. Simulation avec la CARTE qui choisit les ascenseurs
+simulated 50 requests (method cost, seed 42): 150 rows written to results/board_test/esp/output.csv
+passengers 50, mean total 47.941 s, mean wait 21.590 s, mean ride 26.351 s, p95 total 97.610 s, max total 132.074 s, stops 72, retries 0 (max per passenger 0, passengers affected 0)
+state messages 142, allocator {'queue_mismatches': 0, 'persons_mismatches': 0, 'mode': 'esp', 'answers': 50, 'mismatches': 0, 'rtt_ms_mean': 20.442, 'rtt_ms_max': 110.272, 'fallback_reason': None}; metrics written to results/board_test/esp/metrics.json
+ESP link: 50 answers, 0 mismatches with the PC copy, round trip mean 20.4 ms, max 110.3 ms
+== 4. Meme simulation sur le Mac seul
+simulated 50 requests (method cost, seed 42): 150 rows written to results/board_test/pc/output.csv
+passengers 50, mean total 47.941 s, mean wait 21.590 s, mean ride 26.351 s, p95 total 97.610 s, max total 132.074 s, stops 72, retries 0 (max per passenger 0, passengers affected 0)
+state messages 142, allocator {'queue_mismatches': 0, 'persons_mismatches': 0}; metrics written to results/board_test/pc/metrics.json
+== 5. Les deux fichiers de sortie sont-ils identiques ?
+OUI : la carte a fait exactement les memes choix que le Mac
+== 6. Statut final de la carte
+{"configured":true,"method":"cost","requests":50,"duplicates":0,"states":142,"errors":0,"queue_mismatches":0,"persons_mismatches":0,"last_decision":{"request_id":"R50","elevator_id":"E1","overflow":false,"cars":[{"elevator_id":"E1","eligible":true,"capacity_ok":true,"cost_ms":24198,"distance":6,"arrival_ms":591665,"queue":[0,-1]},{"elevator_id":"E2","eligible":false,"capacity_ok":false,"cost_ms":null,"distance":null,"arrival_ms":null,"queue":[]}]}}

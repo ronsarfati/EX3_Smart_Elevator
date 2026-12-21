@@ -1,0 +1,25 @@
+{
+  "method": "cost",
+  "seed": 42,
+  "passengers": 50,
+  "mean_total_s": 47.94064,
+  "mean_wait_s": 21.589959999999998,
+  "mean_ride_s": 26.35068,
+  "p95_total_s": 97.61,
+  "max_total_s": 132.074,
+  "stops": 72,
+  "retries": 0,
+  "max_retries_per_passenger": 0,
+  "passengers_with_retries": 0,
+  "allocator_stats": {
+    "queue_mismatches": 0,
+    "persons_mismatches": 0,
+    "mode": "esp",
+    "answers": 50,
+    "mismatches": 0,
+    "rtt_ms_mean": 20.442,
+    "rtt_ms_max": 110.272,
+    "fallback_reason": null
+  },
+  "state_messages": 142
+}

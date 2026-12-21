@@ -168,6 +168,30 @@ If the assigned car arrives full, the contract requires a new request with a new
 
 With the capacity filter (D17), retries can only occur when every possible car is saturated.
 
+A saturated building never stops the run (D8 refinement, validated 21/12/2026): refusals are counted, however
+many there are. Only more than 10 000 refusals of one passenger raise an error, as a guard against simulator bugs
+(`RETRY_BUG_GUARD`, design §2.11).
+
+### 4.2 Run metrics: `metrics.json`
+
+`run` writes `metrics.json` next to `output.csv`; every value is computed from the output rows only
+(design §2.14), so it works on any contract-format output.
+
+| Key | Meaning |
+|---|---|
+| `method`, `seed`, `passengers` | run identification; passengers = base IDs |
+| `mean_total_s`, `mean_wait_s`, `mean_ride_s` | means of total (first `ASSIGN` → last `DROPOFF`), wait and ride (R4, R63) |
+| `p95_total_s`, `max_total_s` | 95th percentile (nearest rank) and maximum of total time |
+| `stops` | distinct `(elevator_id, floor, time_s)` among `PICKUP`/`DROPOFF` rows (§4) |
+| `retries` | number of retry IDs, i.e. refusals by a full car (D8) |
+| `max_retries_per_passenger` | largest number of refusals suffered by one passenger |
+| `passengers_with_retries` | passengers refused at least once |
+| `state_messages` | `ElevatorState` messages sent to the allocator (D15) |
+| `allocator_stats` | `queue_mismatches`, `persons_mismatches` (D15); with `--esp` also `mode`, `answers`, `mismatches`, `rtt_ms_mean`, `rtt_ms_max`, `fallback_reason` (D10) |
+
+`compare` reports the same keys per run in `results/compare.csv` and their means per cell in
+`results/summary.json` and `results/summary.md`.
+
 ## 5. Validation (D25)
 
 | Input | Checks | Reaction |

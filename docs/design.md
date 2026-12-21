@@ -5,6 +5,13 @@ It follows the validated decisions D1-D33 of `docs/decisions.md` and its annexes
 and C (cost). `R<n>` refers to `docs/requirements.md`, `K§<n>` to `docs/contract/CONTRACT.md`.
 A coder must be able to implement every task of section 12 from this document alone.
 
+**As built (21/12/2026).** Tasks T1-T21 are implemented. This document was synchronized with the code where the
+implementation added or changed something: C++ flags `-fno-exceptions -fno-rtti` (§3), firmware FQBN
+`esp32:esp32:esp32c6:CDCOnBoot=cdc` with vendored ArduinoJson (§3, §9), `core/phase.py` (§3, §5.4), refusal
+metrics and `RETRY_BUG_GUARD` (D8 refinement, §2.11, §2.14), GUI restart panel (`ScenarioCatalog`,
+`GET /api/options`, `POST /api/reset`, §4.4, §5.8, §7.3), constructor options of `EspAllocator` and
+`FakeEspServer` (§5.7), and the real-board test done with `run --esp` instead of a `BoardDriver` replay (§12 T21).
+
 Conventions used everywhere below:
 - **Time is an integer number of milliseconds** (`*_ms`, 64-bit) inside every program (D16). Seconds appear only
   on the wire (JSON `time_s`, CSV `time_s`). `to_ms(x) = floor(x * 1000 + 0.5)`; `format_ms(ms)` = `"<ms//1000>.<ms%1000 as 3 digits>"`.
@@ -33,7 +40,7 @@ Conventions used everywhere below:
 | C10 | **Fake ESP** (`elevator/remote/fake_esp.py`) | PC | HTTP server with the ESP's API, forwarding every HTTP request to `alloc_cli`; can delay or stop answering | D29 |
 | C11 | **Firmware** (`firmware/elevator_esp32/`) | ESP32 | WiFi access point + web server; passes every HTTP request to the C8 router | R23-R25, D2, D11, D28, D33 |
 | C12 | **CLI** (`elevator/cli.py`) | PC | `python -m elevator generate | run | compare | serve | fake-esp` | D32 |
-| C13 | **Equivalence tools** (`elevator/remote/replay.py`) | PC (tests) | Replays a recorded message sequence on Python, `alloc_cli` or the board and reports the first difference | D1, D30 |
+| C13 | **Equivalence tools** (`elevator/remote/replay.py`) | PC (tests) | Replays a recorded message sequence on Python and `alloc_cli` and reports the first difference. On the board, equivalence is checked live by C6 (parallel PC copy, `mismatches`) | D1, D30 |
 
 ### 1.2 Component and data-flow diagram
 
@@ -98,7 +105,7 @@ flowchart TB
     S -. "HTTP 127.0.0.1:8080 (backup)" .-> F["python -m elevator fake-esp"]
     F -- "pipe" --> A["build/alloc_cli (C++)"]
   end
-  subgraph Board["ESP32 (WiFi model, see D28)"]
+  subgraph Board["ESP32-C6 (Waveshare ESP32-C6-Zero, D28)"]
     W["firmware: softAP 192.168.4.1, WebServer :80<br/>HttpRouter -> Controller -> FleetAllocator"]
   end
   S -- "WiFi, ESP's own access point (D11), HTTP :80" --> W
@@ -328,7 +335,8 @@ From output rows only (works on any contract file): group rows by base ID (ID wi
 Per passenger: `total = last DROPOFF - first ASSIGN`, `wait = PICKUP of the final ID - first ASSIGN`,
 `ride = DROPOFF - PICKUP` of the final ID. Run metrics: passengers, mean total, mean wait, mean ride, p95 total
 (nearest rank: sorted values, index `ceil(0.95 n) - 1`), max total, stops (distinct `(elevator_id, floor, time_s)`
-among PICKUP/DROPOFF rows), retries (IDs with the suffix). Paired comparison per (profile, load) and baseline:
+among PICKUP/DROPOFF rows), retries (IDs with the suffix), `max_retries_per_passenger` (largest retry count of one
+passenger) and `passengers_with_retries` (passengers refused at least once) (D8 refinement). Paired comparison per (profile, load) and baseline:
 `d_i = mean_total(baseline) - mean_total(cost)` per seed; report mean, sample std, 95 % interval
 `mean ± t(n-1) * s / sqrt(n)` with a hard-coded two-sided 0.975 t table for df 1..30 (12.706, 4.303, 3.182, 2.776,
 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
@@ -361,10 +369,11 @@ elevator/                      Python package, standard library only, Python >= 
            message_log.py      MessageLog
   gen/     generator.py        RequestGenerator
   core/    motion.py           MotionTable                   <-> cpp motion.h/.cpp
+           phase.py            ModelPhase (own module: imported by car_model and timeline; re-exported by car_model)
            planner.py          MotionState, Anchor, AnchorResolver, PlanPassenger, PlannedStop, Plan, StopPlanner
                                                              <-> stop_planner.h/.cpp
            timeline.py         Timeline, TimelineEstimator   <-> timeline.h/.cpp
-           car_model.py        ModelPhase, CarModel, CarEvaluation <-> car_model.h/.cpp
+           car_model.py        CarModel, CarEvaluation       <-> car_model.h/.cpp
            fleet.py            FleetModel                    <-> fleet_model.h/.cpp
            allocators.py       Decision, Allocator, FleetAllocator, CostAllocator, RoundRobinAllocator,
                                NearestAllocator, make_allocator() <-> allocators.h/.cpp
@@ -381,8 +390,10 @@ elevator/                      Python package, standard library only, Python >= 
            esp_allocator.py    EspAllocator
            cpp_process.py      CppBuilder, CppCoreProcess
            fake_esp.py         FakeEspServer
-           replay.py           CoreDriver, PythonCoreDriver, CppCoreDriver, BoardDriver, SequenceReplayer
+           replay.py           CoreDriver, PythonCoreDriver, CppCoreDriver, SequenceReplayer
   gui/     session.py          LiveSession
+           scenarios.py        Scenario, ScenarioCatalog
+           snapshot.py         snapshot helpers (car, waiting, decision, row dicts), LiveMetrics
            server.py           GuiServer, ApiHandler
 web/       index.html  app.js  style.css          plain files, no CDN, no build (D27)
 cpp/       ElevatorCore/library.properties        Arduino library layout, depends=ArduinoJson
@@ -392,10 +403,12 @@ cpp/       ElevatorCore/library.properties        Arduino library layout, depend
            tools/alloc_cli.cpp
            third_party/ArduinoJson.h  third_party/ArduinoJson.LICENSE.txt   (vendored v7 single header, MIT)
 firmware/  elevator_esp32/elevator_esp32.ino  secrets.example.h  (secrets.h ignored, D33)  README.md
-tests/     __init__.py  unit/  integration/  equivalence/  link/   (each folder has __init__.py)
-configs/   example.config.json (contract example, unchanged)  skip_floors.config.json  tiny_capacity.config.json
+tests/     __init__.py  sim_fixtures.py  unit/  integration/  equivalence/  link/   (each folder has __init__.py)
+configs/   example.config.json (contract example, unchanged)  tiny_capacity.config.json
+           (the skip-floor test building is built in code: tests/equivalence/cpp_support.py)
            traffic/{up_peak,down_peak,lunch,interfloor}_{light,heavy}.json
-results/   generated outputs (output.csv, metrics.json, messages.jsonl, compare.csv, summary.json)
+results/   generated outputs (output.csv, metrics.json, messages.jsonl, compare.csv, summary.json, summary.md);
+           board_test/ = recorded real-board run (esp/ and pc/ output.csv + metrics.json)
 build/     alloc_cli (ignored)
 pyproject.toml                 project metadata only; no runtime dependency
 ```
@@ -406,11 +419,17 @@ same `src/*.cpp` with clang++ into `build/alloc_cli`. The algorithm files contai
 only `json_codec.cpp` includes ArduinoJson. No exceptions and no RTTI in C++ (errors are returned as values),
 so the code builds with any ESP32 Arduino setting. PC build command (used by `CppBuilder`, also documented):
 ```
-clang++ -std=c++17 -O2 -Wall -Wextra -ffp-contract=off -I cpp/ElevatorCore/src -I cpp/third_party \
+clang++ -std=c++17 -O2 -Wall -Wextra -ffp-contract=off -fno-exceptions -fno-rtti \
+        -I cpp/ElevatorCore/src -I cpp/third_party \
         cpp/ElevatorCore/src/*.cpp cpp/tools/alloc_cli.cpp -o build/alloc_cli
 ```
-Firmware build: `arduino-cli compile --fqbn esp32:esp32:<board> --library cpp/ElevatorCore
---build-property compiler.cpp.extra_flags=-ffp-contract=off firmware/elevator_esp32`.
+`-fno-exceptions -fno-rtti` enforce the "no exceptions, no RTTI" rule at compile time (flags in
+`elevator/remote/cpp_process.py`, `CXX_FLAGS`).
+Firmware build, as used on the Waveshare ESP32-C6-Zero (details in `firmware/README.md`):
+`arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc --library cpp/ElevatorCore --library cpp/third_party
+--build-property compiler.cpp.extra_flags=-ffp-contract=off --warnings all firmware/elevator_esp32`.
+`CDCOnBoot=cdc` sends `Serial` to the native USB-C port; `--library cpp/third_party` uses the vendored ArduinoJson
+header, so no library manager is needed.
 
 CLI (D32): `python -m elevator generate --config C [--traffic T] [--seed N] --out requests.csv`;
 `run --config C --requests R [--method cost|round_robin|nearest] [--seed N] [--out results/output.csv] [--log results/messages.jsonl] [--esp ADDR]`;
@@ -837,6 +856,8 @@ classDiagram
     +max_total_s: float
     +stops: int
     +retries: int
+    +max_retries_per_passenger: int
+    +passengers_with_retries: int
     +to_dict() dict
   }
   class MetricsCalculator {
@@ -887,8 +908,9 @@ classDiagram
     +get_status() dict
   }
   class EspAllocator {
-    +EspAllocator(local: FleetAllocator, link: HttpEspLink)
+    +EspAllocator(local: FleetAllocator, link: HttpEspLink, remote_method: Optional~str~, log: Optional~TextIO~)
     +mode: str
+    +fallback_reason: Optional~str~
     +pending_request_id: Optional~str~
   }
   class CppBuilder {
@@ -904,7 +926,8 @@ classDiagram
     +close() None
   }
   class FakeEspServer {
-    +FakeEspServer(core: CppCoreProcess, host: str, port: int, delay_ms: int, stop_after: Optional~int~)
+    +FakeEspServer(core: CppCoreProcess, host: str, port: int, delay_ms: int, stop_after: Optional~int~, verbose: bool)
+    +address: Tuple
     +start_in_thread() Tuple
     +serve_forever() None
     +shutdown() None
@@ -921,21 +944,29 @@ classDiagram
   class CppCoreDriver {
     +CppCoreDriver(process: CppCoreProcess)
   }
-  class BoardDriver {
-    +BoardDriver(link: HttpEspLink)
-  }
   class SequenceReplayer {
     +SequenceReplayer(reference: CoreDriver, candidate: CoreDriver)
     +replay(lines: Sequence~dict~) ReplayReport
   }
   class LiveSession {
-    +LiveSession(engine: SimulationEngine, allocator: Allocator, results_path: Path)
+    +LiveSession(engine: SimulationEngine, allocator: Allocator, results_path: Path, catalog: Optional~ScenarioCatalog~, scenario: str)
+    +from_catalog(catalog: ScenarioCatalog, method: str, scenario: str, results_path: Path) LiveSession
     +start() None
     +stop() None
     +latest_snapshot() dict
+    +options() dict
     +submit(src: int, dst: int) str
     +control(action: str, speed: Optional~int~) None
-    +hold_door(elevator_id: str) None
+    +hold_door(elevator_id: str) str
+    +reset(method: str, scenario: str) None
+    +results() Optional~dict~
+  }
+  class ScenarioCatalog {
+    +ScenarioCatalog(config: BuildingConfig, requests_path: Optional~Path~, traffic_dir: Optional~Path~, allocator_factory: Callable)
+    +default_name() str
+    +scenarios() List~Scenario~
+    +requests(name: str) List~Request~
+    +build(method: str, name: str) Tuple
   }
   class GuiServer {
     +GuiServer(session: LiveSession, web_dir: Path, port: int)
@@ -953,12 +984,12 @@ classDiagram
   CppBuilder ..> CppCoreProcess : builds binary for
   CoreDriver <|.. PythonCoreDriver
   CoreDriver <|.. CppCoreDriver
-  CoreDriver <|.. BoardDriver
   CppCoreDriver o-- CppCoreProcess
-  BoardDriver o-- HttpEspLink
   PythonCoreDriver *-- FleetAllocator
   SequenceReplayer o-- CoreDriver
   LiveSession *-- SimulationEngine
+  LiveSession o-- ScenarioCatalog : restart
+  ScenarioCatalog ..> SimulationEngine : builds
   GuiServer o-- LiveSession
   GuiServer ..> ApiHandler
 ```
@@ -1129,7 +1160,7 @@ fraction (`3.0`, JSON Schema 2020-12) and reject others; text in numeric fields 
 | `StopPlanner` | rules 2.4 | `plan(anchor: Anchor, riders: Sequence[PlanPassenger], waiting: Sequence[PlanPassenger]) -> Plan` (static) | pure; `PlanningError` |
 | `Timeline` | estimate result | fields of 4.2 | - |
 | `TimelineEstimator` | rules 2.6 | `estimate(car: CarModel, plan: Plan, now_ms: int) -> Timeline` (static) | pure; reads `CarModel` read-only properties |
-| `ModelPhase` | enum `IDLE, OPENING, AT_FLOOR, MOVING` | - | - |
+| `ModelPhase` | enum `IDLE, OPENING, AT_FLOOR, MOVING`; module `core/phase.py` (avoids an import cycle between `car_model` and `timeline`), re-exported by `car_model` | - | - |
 | `CarModel` | the algorithm's belief about one car (2.5) and its evaluation (2.7) | `CarModel(spec: ElevatorSpec, table: MotionTable)`; read-only properties `elevator_id, spec, phase, floor, t0_ms, target, t_open_ms, exchange_end_ms, riders, waiting, plan`; `motion_state() -> MotionState`; `first_reachable_floor(now_ms: int) -> int`; `evaluate(request: Request, seq: int) -> CarEvaluation`; `assign(request: Request, seq: int) -> None`; `apply_state(state: ElevatorState) -> None`; `copy() -> CarModel`; `snapshot() -> dict` (§7.1); counters `queue_mismatches`, `persons_mismatches` | `plan` always recomputed, never patched (D7); `evaluate` does not change `self` |
 | `CarEvaluation` | one car's evaluation for one request | fields of 4.2; `to_wire() -> dict` | non-eligible: `cost_ms`, `distance`, `arrival_ms` are `None`, `queue` empty, `capacity_ok` false |
 | `FleetModel` | all `CarModel`s, assignment counter `seq`, routing of states | `FleetModel(config: BuildingConfig)`; `cars`; `car(elevator_id: str) -> CarModel`; `evaluate(request: Request) -> tuple[CarEvaluation, ...]`; `candidates(evaluations: Sequence[CarEvaluation]) -> tuple[tuple[CarEvaluation, ...], bool]` (candidates, overflow); `assign(request: Request, elevator_id: str) -> None`; `apply_state(state: ElevatorState) -> None`; `snapshot() -> list[dict]`; `tables() -> list[dict]`; `stats() -> dict` | `UnknownElevatorError`, `NoEligibleCarError` |
@@ -1146,7 +1177,7 @@ fraction (`3.0`, JSON Schema 2020-12) and reject others; text in numeric fields 
 
 | Class | Responsibility | Public interface | Invariants / errors |
 |---|---|---|---|
-| `Passenger` | one person across retries | fields of 4.3; `current_request(time_ms: int) -> Request`; `start_retry(time_ms: int) -> Request` (increments `retries`, new `request_id`); `to_plan() -> PlanPassenger` | `first_assign_ms` set once; `SimulationError` after 10 000 retries (bug guard only, 2.11) |
+| `Passenger` | one person across retries | fields of 4.3; `current_request(time_ms: int) -> Request`; `start_retry(time_ms: int) -> Request` (increments `retries`, new `request_id`); `to_plan() -> PlanPassenger` | `first_assign_ms` set once; `SimulationError` after 10 000 retries (`RETRY_BUG_GUARD`, bug guard only, 2.11) |
 | `BoardingSampler` | draws of 2.12 | `BoardingSampler(seed: int)`; `next_z() -> float`; `boarding_ms(spec: BoardingSpec, z: float) -> int` (static) | result `>= min_ms` |
 | `EventKind`, `Event` | queued events | fields of 4.3 | - |
 | `EventQueue` | ordering of 2.10 on `heapq` | `push(event: Event) -> None`; `pop() -> Event`; `peek_time() -> int \| None`; `__len__() -> int` | stable for equal keys (`seq`) |
@@ -1173,21 +1204,22 @@ Load and profile come from the file name `<profile>_<load>.json` in `--traffic-d
 | Class | Responsibility | Public interface | Errors |
 |---|---|---|---|
 | `HttpEspLink` | HTTP client for the ESP API (§7.2), `urllib.request` | `HttpEspLink(address: str, timeout_s: float = 1.0, retries: int = 1)` (`"192.168.4.1"` -> `http://192.168.4.1`); `post_config(raw_config: dict, method: str) -> None`; `post_request(request: Request) -> tuple[dict, float]` (body, round trip ms); `post_state(state: ElevatorState) -> None`; `get_status() -> dict` | `EspLinkError` after timeout + one retry |
-| `EspAllocator` | remote allocation with parallel PC copy and fallback (D10) | `EspAllocator(local: FleetAllocator, link: HttpEspLink)`; `Allocator` methods; `mode -> str` (`esp` or `pc_fallback`); `pending_request_id` (read by the GUI); `stats()` adds `answers`, `mismatches`, `rtt_ms_mean`, `rtt_ms_max`, `fallback_reason` | never raises link errors: switches to fallback for the rest of the run, logs the reason on stderr |
+| `EspAllocator` | remote allocation with parallel PC copy and fallback (D10) | `EspAllocator(local: FleetAllocator, link: HttpEspLink, remote_method: str \| None = None, log: TextIO \| None = None)` (`remote_method`: method sent to the ESP, default the local one; another value is a test hook that makes the ESP disagree; `log`: default stderr); `Allocator` methods; `mode -> str` (`esp` or `pc_fallback`); `fallback_reason -> str \| None`; `pending_request_id` (read by the GUI); `stats()` adds `answers`, `mismatches`, `rtt_ms_mean`, `rtt_ms_max`, `fallback_reason` | never raises link errors: switches to fallback for the rest of the run, logs the reason on stderr |
 | `CppBuilder` | compile `build/alloc_cli` when missing or older than any C++ source | `CppBuilder(repo_root: Path, compiler: str \| None = None)`; `find_compiler() -> str \| None` (`$CXX`, then `clang++`, `c++`, `g++`); `ensure_built() -> Path` | `CppCoreError` |
 | `CppCoreProcess` | owns the `alloc_cli` subprocess; one call at a time (lock) | `CppCoreProcess(binary: Path)`; `start() -> None`; `call(command: dict) -> dict`; `http(method: str, path: str, query: str, body: str) -> tuple[int, str]`; `close() -> None`; context manager | `CppCoreError` |
-| `FakeEspServer` | ESP HTTP API on the PC, forwarding to `alloc_cli` (D29) | constructor of 4.4 (default host `127.0.0.1`, port 8080); `start_in_thread() -> tuple[str, int]`; `serve_forever() -> None`; `shutdown() -> None` | `delay_ms` delays every reply; after `stop_after` answered `/request`, closes every new connection without replying |
+| `FakeEspServer` | ESP HTTP API on the PC, forwarding to `alloc_cli` (D29) | constructor of 4.4 (default host `127.0.0.1`, port 8080, `verbose=False`; binds in the constructor, so a busy port raises `OSError` at once; `ValueError` for negative `delay_ms` or `stop_after`); `address -> tuple[str, int]`; `start_in_thread() -> tuple[str, int]`; `serve_forever() -> None`; `shutdown() -> None` | `delay_ms` delays every reply; after `stop_after` answered `/request`, closes every new connection without replying |
 | `CoreDriver` (Protocol) | one target of a replay | `configure(method: str, raw_config: dict) -> None`; `state(state: dict) -> None`; `decide(request: dict, committed: str) -> dict` (decision wire, then commit of `committed`); `snapshot() -> list[dict] \| None`; `tables() -> list[dict] \| None` | `ElevatorError` |
 | `PythonCoreDriver` | `make_allocator(method)` | as `CoreDriver` | - |
 | `CppCoreDriver` | `alloc_cli` commands `config/state/choose/commit/snapshot/tables` | as `CoreDriver` | `CppCoreError` |
-| `BoardDriver` | real board: `/config`, `/state`, `/request` then `last_decision` of `/status`; `snapshot`/`tables` return `None` | as `CoreDriver` | `EspLinkError`; divergence if the board's choice differs from `committed` |
 | `SequenceReplayer` | replay §7.4 lines on two drivers, compare after each line | `SequenceReplayer(reference: CoreDriver, candidate: CoreDriver)`; `replay(lines: Sequence[dict]) -> ReplayReport` (`ok: bool`, `steps: int`, `first_difference: str \| None`) | - |
 
 ### 5.8 GUI (`elevator/gui/`, `web/`)
 
 | Class | Responsibility | Public interface | Notes |
 |---|---|---|---|
-| `LiveSession` | active object: only its thread touches the engine; publishes an immutable snapshot about 20 times per second | `LiveSession(engine: SimulationEngine, allocator: Allocator, results_path: Path)`; `start() -> None`; `stop() -> None`; `latest_snapshot() -> dict` (§7.3); `submit(src: int, dst: int) -> str` (validates K§13.6 with `MessageValidator`, allocates ID `W<n>` not used by the file, queues the command; `InvalidInputError`); `control(action: str, speed: int \| None) -> None` (`play`, `pause`, `speed` with 1, 5, 20; `ValueError`); `hold_door(elevator_id: str) -> None` | loop every 50 ms: drain the command queue, then if playing `engine.run_until(now + min(wall_dt, 200 ms) * speed)`; a slow ESP blocks only this thread (D10) |
+| `LiveSession` | active object: only its thread touches the engine; publishes an immutable snapshot about 20 times per second | `LiveSession(engine: SimulationEngine, allocator: Allocator, results_path: Path, catalog: ScenarioCatalog \| None = None, scenario: str = "")`; `from_catalog(catalog, method, scenario, results_path) -> LiveSession` (class method); `options() -> dict` (methods, speeds, scenarios, `can_reset`); `reset(method: str, scenario: str) -> None` (restart from time 0, built in the loop thread; `InvalidInputError` without catalog or for an unknown method); `results() -> dict \| None` (`summary.json`); `start() -> None`; `stop() -> None`; `latest_snapshot() -> dict` (§7.3); `submit(src: int, dst: int) -> str` (validates K§13.6 with `MessageValidator`, allocates ID `W<n>` not used by the file, queues the command; `InvalidInputError`); `control(action: str, speed: int \| None) -> None` (`play`, `pause`, `speed` with 1, 5, 20; `ValueError`); `hold_door(elevator_id: str) -> str` (message) | loop every 50 ms: drain the command queue, then if playing `engine.run_until(now + min(wall_dt, 200 ms) * speed)`; a slow ESP blocks only this thread (D10) |
+| `ScenarioCatalog`, `Scenario` | scenarios offered by the GUI start panel: empty building, the `--requests` file, every `configs/traffic/*.json` (generated with the configuration seed, as `generate` does) | `ScenarioCatalog(config: BuildingConfig, requests_path: Path \| None = None, traffic_dir: Path \| None = None, allocator_factory: Callable[[str], Allocator] = make_allocator)`; `default_name() -> str`; `scenarios() -> list[Scenario]` (`name`, `label`); `requests(name: str) -> list[Request]`; `build(method: str, name: str) -> tuple[SimulationEngine, Allocator]` | `serve --esp` passes a factory that creates a new `EspAllocator`, so a restart also retries the ESP after a fallback; `InvalidInputError` for an unknown scenario or method |
+| `snapshot.py` | builds the §7.3 dictionaries (`building_dict`, `car_dict`, `waiting_dict`, `decision_dict`, `row_dict`, `cars_and_waiting`) and `LiveMetrics` (metrics of delivered passengers, cached by row count) | module functions | - |
 | `GuiServer` | `ThreadingHTTPServer` bound to `127.0.0.1` (D27) | `GuiServer(session: LiveSession, web_dir: Path, port: int)`; `serve_forever() -> None`; `shutdown() -> None` | serves only whitelisted files of `web/` |
 | `ApiHandler` | routes of §7.3 | `do_GET() -> None`; `do_POST() -> None` | JSON errors with status 400 or 404 |
 | `web/app.js` | polls `/api/state` every 200 ms; draws shafts, cars, waiting/riding passengers, queues, sensor panel (position, speed, load, door phase), last decision with each car's cost, speed buttons, request form (keypad, R29), door-blocked buttons, ESP/PC banner, result bar chart from `/api/results` in plain SVG | - | no library, no CDN |
@@ -1210,7 +1242,7 @@ errors are returned (`bool` + `std::string& error` or `std::vector<std::string>&
 | `json_codec.h`: `JsonCodec` | the only ArduinoJson user; strict parsing with the rules of 5.2; serialization of §7.1 objects | `parseConfig`, `parseRequest`, `parseState` (text -> struct + errors); `decision`, `snapshot`, `tables`, `status`, `response`, `errors` (struct -> text) | defines `ARDUINOJSON_USE_DOUBLE 1` and `ARDUINOJSON_USE_LONG_LONG 1` before the include; body limit 8 KB |
 | `http_router.h`: `HttpRouter`, `HttpReply{int status; std::string body;}` | §7.2 routes, shared by firmware and fake ESP | `explicit HttpRouter(Controller&)`; `HttpReply route(const std::string& method, const std::string& path, const std::string& query, const std::string& body)` | 404 unknown path, 405 wrong method, 413 body too large |
 | `tools/alloc_cli.cpp` | stdin/stdout JSON-lines loop (§7.1) | `int main()` | one reply line per input line, flushes after each |
-| `firmware/elevator_esp32/elevator_esp32.ino` | `setup()`: `Serial` 115200, `WiFi.softAP(AP_SSID, AP_PASSWORD)` from `secrets.h`, `WebServer` on port 80 with `onNotFound` -> `HttpRouter::route(method, uri, query rebuilt from server.args() except "plain", server.arg("plain"))`, `server.send(status, "application/json", body)`; logs each request with `micros()` compute time; `loop()`: `server.handleClient()` | - | no algorithm code in the sketch |
+| `firmware/elevator_esp32/elevator_esp32.ino` | `setup()`: `Serial` 115200, `WiFi.softAP(AP_SSID, AP_PASSWORD)` from `secrets.h`, `WebServer` on port 80 with `onNotFound` -> `HttpRouter::route(method, uri, query rebuilt from server.args() except "plain", server.arg("plain"))`, `server.send(status, "application/json", body)`; logs each request with `micros()` compute time and free heap, flashes the RGB LED on each decision (non-blocking); `loop()`: `server.handleClient()` | - | no algorithm code in the sketch; address fixed with `WiFi.softAPConfig` to `192.168.4.1` |
 
 ---
 
@@ -1433,18 +1465,22 @@ Client side: timeout 1 s, one retry, then fallback (D10). Target round trip < 50
 |---|---|---|
 | `GET /` and `GET /static/{index.html, app.js, style.css}` | - | files from `web/` |
 | `GET /api/state` | - | snapshot below |
+| `GET /api/options` | - | `{"methods":[...],"speeds":[1,5,20],"scenarios":[{"name","label"}...],"can_reset":bool}` (start panel) |
 | `GET /api/results` | - | `results/summary.json` or 404 `{"error":"run compare first"}` |
 | `POST /api/request` | `{"src":int,"dst":int}` | 200 `{"request_id":"W1"}`; 400 `{"error":"..."}` (D25, run continues) |
 | `POST /api/control` | `{"action":"play"}`, `{"action":"pause"}`, `{"action":"speed","speed":1\|5\|20}` | 200 `{"ok":true}`; 400 |
 | `POST /api/hold_door` | `{"elevator_id":"E1"}` | 200 `{"ok":true,"message":"..."}`; 400 |
+| `POST /api/reset` | `{"method":"cost","scenario":"<name from /api/options>"}` | 200 `{"ok":true}` (restart from time 0); 400 |
 
-Snapshot keys: `time_s`, `playing`, `speed`, `method`, `mode` (`pc`, `esp`, `pc_fallback`), `fallback_reason`,
+Snapshot keys: `time_s`, `playing`, `speed`, `method`, `scenario`, `mode` (`pc`, `esp`, `pc_fallback`), `fallback_reason`,
 `waiting_for_esp`, `esp` (`answers`, `mismatches`, `rtt_ms_mean`, `rtt_ms_max`, or null), `building`
 (`name`, `floors`, `lobby`), `cars[]` (`id`, `floors`, `position`, `floor`, `direction`, `speed`, `phase`,
 `doors` in `closed|opening|open|closing`, `persons`, `load_kg`, `capacity`, `queue`, `riders[]{id,dst}`),
 `waiting[]` (`id`, `src`, `dst`, `elevator_id`, `since_s`, `refused`), `last_decision` (`request_id`,
-`elevator_id`, `source`, `overflow`, `cars[]{elevator_id, eligible, capacity_ok, cost_s}`), `metrics`
-(`delivered`, `mean_total_s`, `mean_wait_s`, `retries`), `queue_mismatches`, `log` (last 20 output rows).
+`elevator_id`, `source`, `overflow`, `cars[]{elevator_id, eligible, capacity_ok, cost_s, distance}`; `distance`
+explains the `nearest` method), `metrics` (`delivered`, `mean_total_s`, `mean_wait_s`, `retries`),
+`queue_mismatches`, `log` (last 20 output rows), `error` (message of an error that stopped the run, else null).
+`waiting_for_esp` is read live by the HTTP thread, since the loop thread publishes nothing while it waits for the ESP.
 
 ### 7.4 Data model (files; no database)
 
@@ -1491,7 +1527,7 @@ holding riders/waiting `PlanPassenger`s by request ID.
 |---|---|---|
 | JSON, CSV, HTTP server/client, threads, random, statistics, heap, CLI, subprocess | Python standard library: `json`, `csv`, `http.server.ThreadingHTTPServer`, `urllib.request`, `threading`, `queue`, `random`, `math`, `statistics`, `heapq`, `argparse`, `subprocess`, `dataclasses`, `enum` | FastAPI, requests, numpy, jsonschema (D26: nothing to install) |
 | Test runner | stdlib `unittest` (`python -m unittest discover -s tests -t .`); pytest can also run these tests if installed | hand-made runner; requiring pytest |
-| JSON in C++ (PC and ESP) | **ArduinoJson v7** (MIT): Arduino library manager on the ESP, the same single header vendored in `cpp/third_party/` for clang++ | writing a parser; two different parsers |
+| JSON in C++ (PC and ESP) | **ArduinoJson v7.4.3** (MIT): one single header vendored in `cpp/third_party/`, used by clang++ and by `arduino-cli` (`--library cpp/third_party`); no library manager | writing a parser; two different parsers |
 | WiFi and HTTP on the board | Arduino-ESP32 core: `WiFi.h` (`softAP`), `WebServer.h` | ESP-IDF HTTP server (more code, D28) |
 | Build | `arduino-cli` / Arduino IDE; `clang++` from Xcode command-line tools | CMake, PlatformIO |
 | Diagrams | Mermaid, rendered by GitHub | image files |
@@ -1553,8 +1589,8 @@ Order: Python simulator and experiments (T1-T13), GUI (T14-T15), C++ port + fake
 | **T17** C++ model, allocators, controller, full codec | rest of the algorithm in C++ | `timeline.*`, `car_model.*`, `fleet_model.*`, `allocators.*`, `controller.*`, `json_codec.*` (all messages, all validation rules), `alloc_cli.cpp` (`config state choose commit snapshot`), `remote/replay.py`, `tests/equivalence/test_cpp_sequences.py` | 5.7, 5.9, 7.1 | sequences recorded with `RecordingAllocator` (example + skip-floor + tiny-capacity configs; 4 profiles; 3 methods; 3 seeds; one run with `hold_door`) replay with **zero** difference in tables, decisions (car, overflow, all costs, distances, arrivals, queues) and snapshots; C++ config validation rejects the same invalid files as T3 (shared fixture list) | R23, D1, D16, D17, D25, D30 |
 | **T18** HTTP router + fake ESP + `fake-esp` command | ESP API on the PC | `http_router.*`, `alloc_cli.cpp` (`http`), `remote/fake_esp.py`, `cli.py`, `tests/link/test_fake_esp_http.py` | 5.7, 7.2 | each row of 7.2 tested over real HTTP: config 200/400, request 200 with exact `Response` keys, duplicate request same answer and `duplicates` = 1, same ID other body 400, 409 before config, state duplicate, status counters, 404/405 | R24, R25, R39, D10, D11, D25, D29 |
 | **T19** ESP client + `--esp` | `HttpEspLink`, `EspAllocator`, wiring in `run` and `serve`, banner data | `remote/esp_link.py`, `remote/esp_allocator.py`, `cli.py`, `gui/session.py`, `tests/link/test_esp_allocator.py` | 5.7 | with the fake ESP: `run --esp` output identical to the local run and 0 mismatches; fake ESP configured with another method (test hook): ESP choices followed, mismatches counted; `--delay-ms 1500`: fallback after 1 s + retry, run completes, `mode == pc_fallback`; `--stop-after 3`: fallback at request 4; RTT stats present | R23-R25, D10, D11, D14 |
-| **T20** Firmware sketch (cannot be compiled before the board) | ESP32 application | `firmware/elevator_esp32/elevator_esp32.ino`, `secrets.example.h`, `firmware/README.md` (flash steps, `arduino-cli` command of section 3, how to join the AP) | 5.9 | review: sketch contains only WiFi/WebServer glue and calls `HttpRouter::route`; `secrets.h` is ignored by git; no compilation is required before the board is available. When the board arrives: compiles with `arduino-cli`, `curl` on each route of 7.2 behaves like the fake ESP | R23-R25, D2, D11, D28, D33 |
-| **T21** Board tests | replay on the real board and RTT | `tests/link/test_board_replay.py` (skipped unless `ESP_ADDR` is set) | 5.7 | recorded sequences of T17 replayed with `BoardDriver`: zero difference in decisions (from `/status.last_decision`); `run --esp 192.168.4.1` completes with mean RTT reported; unplugging the board during a run triggers the fallback banner | R23-R25, D10, D14, D30 |
+| **T20** Firmware sketch | ESP32 application | `firmware/elevator_esp32/elevator_esp32.ino`, `secrets.example.h`, `firmware/README.md` (flash steps, `arduino-cli` command of section 3, how to join the AP) | 5.9 | review: sketch contains only WiFi/WebServer glue and calls `HttpRouter::route`; `secrets.h` is ignored by git; no compilation is required before the board is available. When the board arrives: compiles with `arduino-cli`, `curl` on each route of 7.2 behaves like the fake ESP. As built (21/12/2026): compiles without warning for `esp32:esp32:esp32c6:CDCOnBoot=cdc` (90 % of flash); optional check `FIRMWARE_BUILD=1 python3 -m unittest tests.link.test_firmware_build` | R23-R25, D2, D11, D28, D33 |
+| **T21** Board tests | run on the real board and RTT | as built: no `BoardDriver` nor `test_board_replay.py`; manual run recorded in `results/board_test/` (`docs/results.md` §6) | 5.7 | `run --esp 192.168.4.1` completes with every decision from the board, 0 mismatch with the parallel PC copy (live equivalence, D10), `output.csv` byte-identical to the PC-only run, RTT reported; done on 21/12/2026 with 50 requests. Fallback covered by the fake-ESP link tests (T19) | R23-R25, D10, D14, D30 |
 
 Documentation tasks (`problem.md`, `allocation.md`, `parameters.md`, `testing.md`, `results.md`, `README.md`, D31)
 are done by the documentation writer from this design and are not listed here.

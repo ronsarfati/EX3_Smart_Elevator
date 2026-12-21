@@ -14,7 +14,7 @@ implementation task in [`design.md`](design.md) §12. `R<n>`: [`requirements.md`
 - **Deterministic runs**: the simulated clock never reads real time (D10, D23) and all random values come from
   the seed (R40, D20), so every test is repeatable.
 - **Tests run without the board**: the fake ESP runs the real C++ code on the PC (D29). Only the last layer needs
-  the ESP32.
+  the ESP32; it was run on 21/12/2026 and recorded in `results/board_test/`.
 - **Nothing to install**: tests use the standard library `unittest` (D26).
 
 ## 2. Layers
@@ -24,8 +24,9 @@ flowchart LR
   U["1. Unit<br/>one rule per class"] --> G["2. Golden<br/>contract example, exact times"]
   G --> I["3. Invariants<br/>random runs"]
   I --> E["4. Python / C++ equivalence<br/>recorded message sequences"]
-  E --> L["5. Link<br/>fake ESP over HTTP"]
-  L --> B["6. Board<br/>real ESP32"]
+  E --> L["5. Link<br/>fake ESP over HTTP, fallback"]
+  L --> F["6. Firmware build<br/>optional, arduino-cli"]
+  F --> B["7. Board<br/>real ESP32-C6, run --esp"]
 ```
 
 | # | Layer | What it proves | Where | Needs |
@@ -33,12 +34,17 @@ flowchart LR
 | 1 | **Unit** | each rule is correct alone: validation, motion table, anchor and stop planner, timeline, car model, cost, capacity filter, the three pick rules, events, boarding draws, generator, metrics | `tests/unit/` | Python |
 | 2 | **Golden** | the whole chain reproduces values computed by hand on the contract's own example (below) | `tests/integration/test_golden.py` | Python |
 | 3 | **Invariants** | on many generated runs, properties that must always hold | `tests/integration/test_invariants.py`, `test_overflow.py` | Python |
-| 4 | **Equivalence** | the C++ code gives identical tables, plans, decisions and car models as Python | `tests/equivalence/` | C++ compiler |
+| 4 | **Equivalence** | the C++ code gives identical tables, plans, decisions and car models as Python, on recorded and random sequences; the C++ JSON codec accepts and rejects the same inputs; no memory error under sanitizers | `tests/equivalence/` | C++ compiler |
 | 5 | **Link** | the HTTP protocol, idempotency, error codes, the ESP client and the PC fallback | `tests/link/test_fake_esp_http.py`, `test_esp_allocator.py` | C++ compiler |
-| 6 | **Board** | the same recorded sequences give the same decisions on the real ESP32; round-trip time is measured | `tests/link/test_board_replay.py` | ESP32, `ESP_ADDR` set |
+| 6 | **Firmware build** | the sketch compiles for the ESP32-C6 and fits in flash; a missing `secrets.h` fails with a clear message; `secrets.h` is ignored by git | `tests/link/test_firmware_build.py` | `arduino-cli` + `esp32:esp32` core, `FIRMWARE_BUILD=1` (the git checks always run) |
+| 7 | **Board** | the real ESP32 takes every decision of a run, identical to the PC's; round-trip time is measured | manual run, recorded in `results/board_test/` ([`results.md`](results.md) §6) | ESP32 flashed, laptop on its WiFi |
 
-Layers 4 and 5 are **skipped with a visible reason** if no C++ compiler is found; layer 6 is skipped unless
-`ESP_ADDR` is set (D29, design §12 T21).
+Layers 4 and 5 are **skipped with a visible reason** if no C++ compiler is found (D29); the two compile tests of
+layer 6 are skipped unless `FIRMWARE_BUILD=1`. Layer 7 is a documented manual procedure, not an automated test
+(design §12 T21 as built).
+
+Test count (last full run, 21/12/2026): **568 tests** (unit 403, integration 63, equivalence 59, link 43),
+`OK (skipped=2)`, the two skips being the firmware compilations.
 
 ### 2.1 Golden values (D30, design §2.15)
 
@@ -68,7 +74,10 @@ Run on several seeds × the three methods × several traffic profiles (design §
   `persons_mismatches = 0` (D15, design §13 note).
 
 `tiny_capacity.config.json` forces full cars: the test checks the `-retry1` IDs and that totals are counted from
-the first `ASSIGN` (D8, D17).
+the first `ASSIGN` (D8, D17). D8 refinement: a saturated building never stops the run. Tests check that a heavy
+load on the tiny building completes and reports `retries`, `max_retries_per_passenger` and
+`passengers_with_retries` (`test_run_extra.py`), that more than 50 refusals of one passenger still complete
+(`test_sim_extra.py`), and that only the bug guard (`RETRY_BUG_GUARD`, 10 000) raises (`test_sim_blocks.py`).
 
 ### 2.3 Equivalence (layer 4, D1)
 
@@ -79,10 +88,14 @@ executable `alloc_cli`, and compares after **each** line (design §6.4, §7.1):
 - each decision: chosen car, `overflow`, and for every car `cost_ms`, `distance`, `arrival_ms`, `queue`;
 - the snapshot of every car model.
 
-It stops at the first difference and reports the line, the field and both values. Sequences cover the example,
-skip-floor and tiny-capacity configurations, the four profiles, the three methods, several seeds and one run with
-the "door blocked" button (design §12 T17). The stop planner is also compared alone on 500 seeded random inputs
-(T16). The C++ configuration validation must reject the same invalid files as Python (shared fixture list).
+It stops at the first difference and reports the line, the field and both values.
+
+| Test file | Content |
+|---|---|
+| `test_cpp_sequences.py` | 180 recorded runs: example and skip-floor configurations × 8 traffic files, tiny capacity × 4 light files, × 3 methods × seeds 101, 202, 303; asserts more than 10 000 decisions and 10 000 state messages, with overflow decisions and retries present (counted: 22 541 decisions, 38 511 state messages, [`results.md`](results.md) §5); plus 6 runs with the "door blocked" button |
+| `test_cpp_random_equivalence.py` | new random buildings and traffic (90 scenarios, 12 tall buildings up to the 200-floor limit, 15 with door holds); limits 200 floors / 16 cars accepted, 201 / 17 refused; `alloc_cli` rebuilt with `-fsanitize=address,undefined` replays sequences and hostile inputs without any report |
+| `test_cpp_planner.py`, `test_cpp_tables.py` | stop planner alone on the annex A table and 500 seeded random inputs (T16); motion tables of the test configurations |
+| `test_cpp_validation.py`, `test_cpp_extra.py` | the C++ configuration and message validation rejects the same invalid inputs as Python (shared fixtures); JSON edge cases (rounding to ms, BOM, NaN, duplicates, integers beyond 64 bits, deep nesting, Unicode); `alloc_cli` process errors and build behaviour |
 
 ### 2.4 Link (layer 5) and board (layer 6)
 
@@ -93,9 +106,12 @@ the "door blocked" button (design §12 T17). The stop planner is also compared a
   counted when the ESP uses another method; with a reply delay of 1.5 s, fallback after 1 s plus one retry and the
   run completes; after the fake ESP stops answering, fallback at the next request; round-trip statistics present
   (D10, T19).
-- Board: the recorded sequences of layer 4 are replayed on the ESP32 with zero difference in decisions;
-  `run --esp 192.168.4.1` completes with the mean round-trip time reported; unplugging the board triggers the
-  fallback banner (T21).
+- Firmware build (`FIRMWARE_BUILD=1`): `arduino-cli compile` of a temporary copy with `secrets.example.h`
+  succeeds and fits in flash; without `secrets.h` the build fails with the expected `#error`.
+- Board (manual, 21/12/2026): `run --esp 192.168.4.1` on 50 requests: 50 answers from the board, 0 mismatch with
+  the parallel PC copy (live equivalence, D10), `output.csv` byte-identical (`cmp`) to the PC-only run, mean round
+  trip 20.4 ms, max 110.3 ms; `/status` reports 0 errors. Procedure and figures: [`results.md`](results.md) §6.
+  The fallback was verified with the fake ESP (above), not by unplugging the board.
 
 ### 2.5 GUI
 
@@ -109,11 +125,12 @@ each car's cost is shown, the banner turns orange on fallback.
 | Data | Use |
 |---|---|
 | `configs/example.config.json` (byte copy of the contract example) | golden, invariants, equivalence |
-| `configs/skip_floors.config.json` | cars skipping floors (R37, R71) |
+| skip-floor building, built in code (`skip_floors_raw()` in `tests/equivalence/cpp_support.py`) | cars skipping floors (R37, R71) |
 | `configs/tiny_capacity.config.json` | full cars, retries, overflow (D8, D17) |
 | `configs/traffic/{up_peak,down_peak,lunch,interfloor}_{light,heavy}.json` | generated traffic (D19) |
 | invalid fixture files, one per validation rule | validation in Python and C++ (D25) |
-| `results/messages.jsonl` sequences | equivalence and board replay |
+| message sequences recorded on the fly with `RecordingAllocator` (same format as `run --log`) | equivalence |
+| `results/board_test/requests.csv` (50 requests, `up_peak`, seed 42) | real-board run |
 
 ## 4. Traceability (requirements → tests)
 
@@ -125,7 +142,7 @@ each car's cost is shown, the banner turns orange on fallback.
 | R17 (complete simulation) | golden; invariants |
 | R19 (GUI) | GUI API and static tests; manual checklist |
 | R21, R22, R60-R62 (output format, stops) | golden (byte-exact); invariants (row order, floors, 3 rows) |
-| R23-R25 (allocation on the ESP, link) | equivalence; link; board |
+| R23-R25 (allocation on the ESP, link) | equivalence; link; firmware build; real-board run (`results/board_test/`) |
 | R27, R28 (destination dispatch, grouping) | unit: planner (annex A cases, property test); cost |
 | R36-R43, R64-R71 (contract validation) | unit: one failing test per rule; C++ shared fixtures |
 | R40 (seed) | unit: sampler, generator; invariants (same seed → same output) |
@@ -140,11 +157,12 @@ Tests are written with the standard library `unittest` (D26, no installation nee
 `pytest` if it is installed, since pytest collects `unittest` test cases.
 
 ```
-python -m unittest discover -s tests -v          # all layers available on this machine
-python -m unittest discover -s tests/unit        # one layer
-python -m pytest -q                              # same tests, if pytest is installed
-ESP_ADDR=192.168.4.1 python -m unittest discover -s tests/link   # board tests, laptop joined to the ESP's WiFi
+python3 -m unittest discover -s tests -t .                              # all layers available on this machine (about 2 min)
+python3 -m unittest discover -s tests/unit -t .                         # one layer
+FIRMWARE_BUILD=1 python3 -m unittest tests.link.test_firmware_build -v  # firmware compilation (about 30 s, warm cache)
+python3 -m pytest -q                                                    # same tests, if pytest is installed
 ```
+Board run: commands of [`results.md`](results.md) §6, laptop joined to the board's access point.
 
 C++ tests build `build/alloc_cli` automatically when a compiler (`$CXX`, `clang++`, `c++` or `g++`) is found
 (design §5.7, `CppBuilder`).
