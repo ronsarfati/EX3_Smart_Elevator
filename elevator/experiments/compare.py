@@ -303,8 +303,9 @@ def render_markdown(summary: dict) -> str:
         "",
         "## Secondary metrics (mean over seeds)",
         "",
-        _table_row(["Profile", "Load", "Method", "Mean wait (s)", "Mean ride (s)", "P95 total (s)", "Max total (s)", "Stops", "Retries"]),
-        _table_row(["---"] * 9),
+        _table_row(["Profile", "Load", "Method", "Mean wait (s)", "Mean ride (s)", "P95 total (s)", "Max total (s)", "Stops", "Retries",
+                    "Max retries per passenger", "Passengers with retries"]),
+        _table_row(["---"] * 11),
     ]
     for cell in summary["cells"]:
         for method in methods:
@@ -312,6 +313,7 @@ def render_markdown(summary: dict) -> str:
             lines.append(_table_row([
                 cell["profile"], cell["load"], method, f"{m['mean_wait_s']:.2f}", f"{m['mean_ride_s']:.2f}",
                 f"{m['p95_total_s']:.2f}", f"{m['max_total_s']:.2f}", f"{m['stops']:.1f}", f"{m['retries']:.2f}",
+                f"{m['max_retries_per_passenger']:.2f}", f"{m['passengers_with_retries']:.2f}",
             ]))
     return "\n".join(lines) + "\n"
 

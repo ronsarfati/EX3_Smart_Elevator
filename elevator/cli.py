@@ -190,7 +190,8 @@ def _print_run_summary(method: str, seed: int, count: int, out_path: Path, metri
     print(
         f"passengers {m.passengers}, mean total {m.mean_total_s:.3f} s, mean wait {m.mean_wait_s:.3f} s, "
         f"mean ride {m.mean_ride_s:.3f} s, p95 total {m.p95_total_s:.3f} s, max total {m.max_total_s:.3f} s, "
-        f"stops {m.stops}, retries {m.retries}"
+        f"stops {m.stops}, retries {m.retries} (max per passenger {m.max_retries_per_passenger}, "
+        f"passengers affected {m.passengers_with_retries})"
     )
     print(f"state messages {result.state_messages}, allocator {result.allocator_stats}; metrics written to {metrics_path}")
 

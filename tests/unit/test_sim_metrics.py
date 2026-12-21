@@ -69,7 +69,8 @@ class MetricsTest(unittest.TestCase):
 
     def test_to_dict_has_every_field(self) -> None:
         keys = set(MetricsCalculator.compute(trip("R1", 0, 1, 2)).to_dict())
-        self.assertEqual(keys, {"passengers", "mean_total_s", "mean_wait_s", "mean_ride_s", "p95_total_s", "max_total_s", "stops", "retries"})
+        self.assertEqual(keys, {"passengers", "mean_total_s", "mean_wait_s", "mean_ride_s", "p95_total_s", "max_total_s", "stops", "retries",
+                                "max_retries_per_passenger", "passengers_with_retries"})
 
 
 if __name__ == "__main__":

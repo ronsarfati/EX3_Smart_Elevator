@@ -15,10 +15,9 @@ import unittest
 from elevator.core.allocators import Allocator, Decision, make_allocator
 from elevator.domain.config import BuildingConfig
 from elevator.domain.messages import ElevatorState, Request
-from elevator.errors import SimulationError, UnknownElevatorError
+from elevator.errors import UnknownElevatorError
 from elevator.sim.boarding import BoardingSampler
 from elevator.sim.engine import SimulationEngine
-from elevator.sim.passenger import MAX_RETRIES
 from tests.sim_fixtures import SpyAllocator, config_from, example_config, load_raw, tiny_config, without_std
 from tests import EXAMPLE_CONFIG
 
@@ -272,25 +271,26 @@ class AlwaysAAllocator(Allocator):
 
 
 class RetryLimitTest(unittest.TestCase):
-    """Covers 2.11 (more than 50 retries -> SimulationError) through the engine. N passengers 0->5 at t = 0
-    all sent to A (capacity 1): passenger k (0-based) is refused k times (each retry keeps the relative order)."""
+    """Covers 2.11 and the D8 refinement (no abort after 50 refusals, refusals reported) through the engine.
+    N passengers 0->5 at t = 0 all sent to A (capacity 1): passenger k (0-based) is refused k times (each retry
+    keeps the relative order)."""
 
     def _run(self, n: int):
         engine = SimulationEngine(tiny_config(std_zero=True), AlwaysAAllocator())
         engine.load_requests([req(f"P{i}", 0, 0, 5) for i in range(n)])
         return engine, engine.run_to_completion
 
-    def test_exactly_fifty_retries_is_allowed(self) -> None:
-        engine, go = self._run(MAX_RETRIES + 1)
+    def test_more_than_fifty_retries_complete_and_are_reported(self) -> None:
+        n = 52  # the last passenger is refused 51 times, beyond the old limit of 50
+        engine, go = self._run(n)
         result = go()
         last = engine.passengers[-1]
-        self.assertEqual((last.retries, last.request_id), (MAX_RETRIES, f"P{MAX_RETRIES}-retry{MAX_RETRIES}"))
-        self.assertEqual(result.metrics.passengers, MAX_RETRIES + 1)
-
-    def test_fifty_one_retries_raise(self) -> None:
-        _, go = self._run(MAX_RETRIES + 2)
-        with self.assertRaisesRegex(SimulationError, "refused more than 50 times"):
-            go()
+        self.assertEqual((last.retries, last.request_id), (n - 1, f"P{n - 1}-retry{n - 1}"))
+        m = result.metrics
+        self.assertEqual(m.passengers, n)
+        self.assertEqual(m.max_retries_per_passenger, n - 1)
+        self.assertEqual(m.passengers_with_retries, n - 1)  # only P0 boards at once
+        self.assertEqual(m.retries, sum(range(n)))
 
 
 class SnapshotTest(unittest.TestCase):

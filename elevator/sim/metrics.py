@@ -26,7 +26,9 @@ class RunMetrics:
     p95_total_s: float
     max_total_s: float
     stops: int
-    retries: int
+    retries: int  # total number of retry request IDs (D8)
+    max_retries_per_passenger: int  # worst refusal count of a single passenger (D8 refinement)
+    passengers_with_retries: int  # passengers refused at least once (D8 refinement)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -51,12 +53,12 @@ class MetricsCalculator:
         ID has no PICKUP (a file missing rows would otherwise give false results, D25)."""
         trips: dict[str, _Trip] = {}
         pickups: dict[str, int] = {}
-        retry_ids: set[str] = set()
+        retry_ids: dict[str, set[str]] = {}  # base passenger ID -> its retry request IDs
         stops: set[tuple[str, int, int]] = set()
         for row in rows:
             base_id = RETRY_SUFFIX.sub("", row.request_id)
             if base_id != row.request_id:
-                retry_ids.add(row.request_id)
+                retry_ids.setdefault(base_id, set()).add(row.request_id)
             trip = trips.setdefault(base_id, _Trip())
             if row.event == "ASSIGN":
                 if trip.first_assign_ms is None or row.time_ms < trip.first_assign_ms:
@@ -70,9 +72,15 @@ class MetricsCalculator:
                 stops.add((row.elevator_id, row.floor, row.time_ms))
 
         totals, waits, rides = MetricsCalculator._durations(trips, pickups)
+        retry_counts = [len(ids) for ids in retry_ids.values()]
+        retry_fields = {
+            "retries": sum(retry_counts),
+            "max_retries_per_passenger": max(retry_counts, default=0),
+            "passengers_with_retries": len(retry_counts),
+        }
         n = len(totals)
         if n == 0:
-            return RunMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, len(stops), len(retry_ids))
+            return RunMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, len(stops), **retry_fields)
         ordered = sorted(totals)
         return RunMetrics(
             passengers=n,
@@ -83,7 +91,7 @@ class MetricsCalculator:
             p95_total_s=ordered[math.ceil(0.95 * n) - 1] / 1000,
             max_total_s=ordered[-1] / 1000,
             stops=len(stops),
-            retries=len(retry_ids),
+            **retry_fields,
         )
 
     @staticmethod

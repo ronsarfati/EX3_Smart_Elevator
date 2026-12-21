@@ -17,7 +17,7 @@ from pathlib import Path
 
 from elevator.domain.config import BuildingConfig
 from elevator.domain.messages import RETRY_SUFFIX, Request
-from elevator.errors import InvalidInputError, SimulationError
+from elevator.errors import InvalidInputError
 from elevator.files.output_csv import OUTPUT_HEADER, OutputCsvReader, OutputCsvWriter
 from elevator.sim.metrics import MetricsCalculator
 from tests import EXAMPLE_CONFIG, REPO_ROOT
@@ -95,14 +95,18 @@ class ManyRunsInvariantsTest(unittest.TestCase):
                     with self.subTest(profile=profile, seed=seed, method=method):
                         self._check(config, requests, method, f"tiny {profile} {seed} {method}")
 
-    def test_tiny_building_heavy_load_hits_the_retry_guard(self) -> None:
-        """Documents current behaviour (design 2.11): 150 requests in 600 s on two capacity-1 cars saturate the
-        building; a passenger is refused more than 50 times and the run stops with SimulationError although other
-        passengers are still being delivered (starvation, not a dead lock). See tester report."""
+    def test_tiny_building_heavy_load_completes_and_reports_refusals(self) -> None:
+        """Design 2.11, D8 refinement: 150 requests in 600 s on two capacity-1 cars saturate the building; a
+        passenger is refused more than 50 times, yet the run goes on until everyone is delivered and the
+        refusals are reported in the metrics."""
         config = tiny_config().with_seed(1)
         requests = generated_requests(config, "down_peak", 150, 600.0)
-        with self.assertRaisesRegex(SimulationError, "refused more than 50 times"):
-            simulate(config, requests, "cost")
+        result, _ = simulate(config, requests, "cost")
+        m = result.metrics
+        self.assertEqual(m.passengers, 150)
+        self.assertGreater(m.max_retries_per_passenger, 50)
+        self.assertGreaterEqual(m.retries, m.max_retries_per_passenger)
+        self.assertLessEqual(m.passengers_with_retries, 150)
 
 
 class OutputFormatTest(unittest.TestCase):

@@ -14,8 +14,9 @@ from elevator.core.planner import PlanPassenger
 from elevator.domain.messages import Request
 from elevator.errors import SimulationError
 
-# Design 2.11: more retries than this for one passenger means the run cannot make progress.
-MAX_RETRIES = 50
+# Design 2.11, D8 refinement (21/12/2026): saturation never stops a run, refusals are only counted and reported.
+# This guard exists for genuine bugs (a refusal loop that can never end); real saturated runs stay far below it.
+RETRY_BUG_GUARD = 10_000
 
 
 class PassengerState(Enum):
@@ -57,8 +58,11 @@ class Passenger:
 
     def start_retry(self, time_ms: int) -> Request:
         """New request after a refusal: ``<passenger_id>-retry<n>``, never nested (D8, design 2.11)."""
-        if self.retries >= MAX_RETRIES:
-            raise SimulationError(f"passenger {self.passenger_id} refused more than {MAX_RETRIES} times")
+        if self.retries >= RETRY_BUG_GUARD:
+            raise SimulationError(
+                f"passenger {self.passenger_id} refused more than {RETRY_BUG_GUARD} times: this indicates a "
+                "simulator bug (endless refusal loop), not normal saturation"
+            )
         self.retries += 1
         self.request_id = f"{self.passenger_id}-retry{self.retries}"
         self.state = PassengerState.WAITING

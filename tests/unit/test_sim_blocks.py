@@ -8,7 +8,7 @@ from elevator.errors import SimulationError
 from elevator.sim.boarding import BoardingSampler
 from elevator.sim.effects import PassengerEvent, RetryNeeded, ScheduleEvent, StateReport
 from elevator.sim.events import Event, EventKind, EventQueue
-from elevator.sim.passenger import MAX_RETRIES, Passenger, PassengerState
+from elevator.sim.passenger import RETRY_BUG_GUARD, Passenger, PassengerState
 
 
 def passenger(pid: str = "R5", src: int = 0, dst: int = 7) -> Passenger:
@@ -40,11 +40,11 @@ class PassengerTest(unittest.TestCase):
         self.assertEqual(p.first_assign_ms, 3100)
         self.assertEqual((p.elevator_id, p.seq, p.boarding_ms), ("E2", 4, 1000))
 
-    def test_too_many_retries_raise(self) -> None:
+    def test_retry_bug_guard_raises(self) -> None:
         p = passenger()
-        for _ in range(MAX_RETRIES):
+        for _ in range(RETRY_BUG_GUARD):
             p.start_retry(0)
-        with self.assertRaises(SimulationError):
+        with self.assertRaisesRegex(SimulationError, "bug"):
             p.start_retry(0)
 
     def test_to_plan_uses_the_current_request_id_and_seq(self) -> None:

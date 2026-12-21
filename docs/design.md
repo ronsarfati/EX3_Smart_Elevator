@@ -294,8 +294,10 @@ exists and serves `src` and `dst` (R71, else `SimulationError`); write `ASSIGN`;
 ### 2.11 Retries (D8)
 A refused passenger gets a new request `<passenger_id>-retry<n>` (`n` = 1, 2, ... counted per passenger, never
 nested), `time_s` = departure time, same `src`, `dst`, `z`. The old ID keeps its single `ASSIGN` row.
-Input files may not use IDs matching `-retry\d+$` (validation error). More than 50 retries for one passenger:
-`SimulationError`.
+Input files may not use IDs matching `-retry\d+$` (validation error). A saturated building never stops the
+run (D8 refinement, 21/12/2026): refusals are counted and reported (`retries`, `max_retries_per_passenger`,
+`passengers_with_retries`). Only more than 10 000 retries for one passenger (`RETRY_BUG_GUARD`) raises
+`SimulationError`, as a guard against simulator bugs.
 
 ### 2.12 Boarding draws (D20)
 `BoardingSampler(seed)` uses `random.Random(f"boarding:{seed}")` and `normalvariate(0.0, 1.0)`: one `z` per
@@ -1144,7 +1146,7 @@ fraction (`3.0`, JSON Schema 2020-12) and reject others; text in numeric fields 
 
 | Class | Responsibility | Public interface | Invariants / errors |
 |---|---|---|---|
-| `Passenger` | one person across retries | fields of 4.3; `current_request(time_ms: int) -> Request`; `start_retry(time_ms: int) -> Request` (increments `retries`, new `request_id`); `to_plan() -> PlanPassenger` | `first_assign_ms` set once; `SimulationError` after 50 retries |
+| `Passenger` | one person across retries | fields of 4.3; `current_request(time_ms: int) -> Request`; `start_retry(time_ms: int) -> Request` (increments `retries`, new `request_id`); `to_plan() -> PlanPassenger` | `first_assign_ms` set once; `SimulationError` after 10 000 retries (bug guard only, 2.11) |
 | `BoardingSampler` | draws of 2.12 | `BoardingSampler(seed: int)`; `next_z() -> float`; `boarding_ms(spec: BoardingSpec, z: float) -> int` (static) | result `>= min_ms` |
 | `EventKind`, `Event` | queued events | fields of 4.3 | - |
 | `EventQueue` | ordering of 2.10 on `heapq` | `push(event: Event) -> None`; `pop() -> Event`; `peek_time() -> int \| None`; `__len__() -> int` | stable for equal keys (`seq`) |
