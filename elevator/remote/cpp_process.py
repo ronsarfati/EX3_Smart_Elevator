@@ -154,6 +154,14 @@ class CppCoreProcess:
         """Send ``command`` (one JSON object) and return the reply object (``ok`` true or false)."""
         return self.call_line(json.dumps(command, separators=(",", ":")))
 
+    def http(self, method: str, path: str, query: str, body: str) -> tuple[int, str]:
+        """One HTTP request through the C++ ``HttpRouter`` (fake ESP, design 7.1): ``(status, reply text)``."""
+        reply = self.call({"cmd": "http", "method": method, "path": path, "query": query, "body": body})
+        status, text = reply.get("status"), reply.get("body")
+        if reply.get("ok") is not True or type(status) is not int or not isinstance(text, str):
+            raise CppCoreError(f"alloc_cli refused the http command: {reply}")
+        return status, text
+
     def call_line(self, line: str) -> dict[str, Any]:
         """Send one raw text line (used to test the C++ strict JSON parser with invalid input)."""
         if "\n" in line or "\r" in line:

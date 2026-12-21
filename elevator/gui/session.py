@@ -3,7 +3,7 @@
 ``LiveSession`` is an *active object*: one background thread owns the engine and the allocator, and
 is the only thread that ever touches them. The HTTP threads never call the engine directly; they
 put commands in a queue and read the latest published snapshot, a plain dictionary rebuilt about
-20 times per second. This avoids locks inside the simulator, and a slow allocator (the ESP, T19)
+20 times per second. This avoids locks inside the simulator, and a slow allocator (the ESP)
 only slows this thread, never the web server (D10).
 """
 
@@ -25,6 +25,7 @@ from elevator.errors import ElevatorError, InvalidInputError, SimulationError, V
 from elevator.files.message_validator import MessageValidator
 from elevator.gui.scenarios import ScenarioCatalog
 from elevator.gui.snapshot import LiveMetrics, building_dict, cars_and_waiting, decision_dict, row_dict
+from elevator.remote.esp_allocator import EspAllocator
 from elevator.sim.engine import SimulationEngine
 from elevator.timeutil import seconds
 
@@ -95,9 +96,17 @@ class LiveSession:
     # ----- API used by the HTTP threads -----
 
     def latest_snapshot(self) -> dict:
-        """The last published snapshot (design 7.3). It is never modified after publication."""
+        """The last published snapshot (design 7.3). It is never modified after publication.
+
+        ``waiting_for_esp`` is read live: while the ESP computes, the loop thread is blocked in the
+        allocator and publishes nothing, so only the HTTP thread can tell the browser it is waiting.
+        """
         with self._lock:
-            return self._snapshot
+            snapshot = self._snapshot
+        allocator = self._allocator  # one reference read: safe even if the loop thread swaps it
+        if isinstance(allocator, EspAllocator) and allocator.pending_request_id is not None:
+            return {**snapshot, "waiting_for_esp": True}
+        return snapshot
 
     def options(self) -> dict:
         """Choices offered by the start/restart panel of the GUI."""
@@ -158,9 +167,9 @@ class LiveSession:
         if method not in METHODS:
             raise InvalidInputError([ValidationIssue("method", f"must be one of {list(METHODS)}, got {method!r}")])
         catalog = self._catalog
-        # Built here (HTTP thread) because it only reads files; the swap itself happens in the loop.
-        engine, allocator = catalog.build(method, scenario)
-        self._call(lambda: self._swap(engine, allocator, scenario))
+        # Built in the loop thread: with --esp, building the engine sends POST /config, which must not
+        # overtake a state report of the old run still being sent by the loop thread to the same ESP.
+        self._call(lambda: self._swap(*catalog.build(method, scenario), scenario))
 
     def results(self) -> dict | None:
         """``summary.json`` of ``compare`` (chart data), or ``None`` when it does not exist yet."""
@@ -245,6 +254,18 @@ class LiveSession:
             self._next_live += 1
         return f"{LIVE_PREFIX}{self._next_live}"
 
+    def _esp_fields(self, stats: dict) -> dict:
+        """ESP indicator and banner data of design 7.3 (``mode`` ``pc`` when allocating on the PC only)."""
+        allocator = self._allocator
+        if not isinstance(allocator, EspAllocator):
+            return {"mode": "pc", "fallback_reason": None, "waiting_for_esp": False, "esp": None}
+        return {
+            "mode": allocator.mode,
+            "fallback_reason": allocator.fallback_reason,
+            "waiting_for_esp": allocator.pending_request_id is not None,
+            "esp": {key: stats[key] for key in ("answers", "mismatches", "rtt_ms_mean", "rtt_ms_max")},
+        }
+
     def _publish(self) -> None:
         """Build the snapshot of design 7.3 from the engine (loop thread only) and publish it."""
         engine = self._engine
@@ -260,11 +281,7 @@ class LiveSession:
             "speed": speed,
             "method": self._allocator.name,
             "scenario": self._scenario,
-            # ESP fields: always the local PC for now; the ESP client of T19 fills them.
-            "mode": "pc",
-            "fallback_reason": None,
-            "waiting_for_esp": False,
-            "esp": None,
+            **self._esp_fields(stats),
             "building": building_dict(engine.config),
             "cars": cars,
             "waiting": waiting,

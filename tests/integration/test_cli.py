@@ -48,11 +48,12 @@ class CliSkeletonTest(unittest.TestCase):
     def test_missing_command_is_a_usage_error(self) -> None:
         self.assertEqual(quiet_main(), 2)
 
-    def test_unimplemented_commands_exit_2(self) -> None:
-        # Placeholders until their task is done: fake-esp (T18) and the --esp option of serve (T19).
-        # (A plain ``serve`` now starts the GUI server: it is tested in test_gui_api.py.)
-        self.assertEqual(quiet_main("fake-esp"), 2)
-        self.assertEqual(quiet_main("serve", "--config", str(EXAMPLE_CONFIG), "--esp", "192.168.4.1"), 2)
+    def test_invalid_esp_options_exit_2(self) -> None:
+        # Valid options start servers (tested in tests/link/ and test_gui_api.py); invalid ones must be
+        # refused before anything listens.
+        self.assertEqual(quiet_main("fake-esp", "--delay-ms", "-5"), 2)
+        self.assertEqual(quiet_main("fake-esp", "--stop-after", "x"), 2)
+        self.assertEqual(quiet_main("serve", "--config", str(EXAMPLE_CONFIG), "--esp", "https://192.168.4.1"), 2)
 
     def test_example_config_is_a_byte_copy_of_the_contract(self) -> None:
         expected = (CONTRACT_DIR / "example.config.json").read_bytes()

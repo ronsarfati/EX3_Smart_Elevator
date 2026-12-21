@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from elevator.core.allocators import Allocator, make_allocator
 from elevator.domain.config import BuildingConfig
@@ -34,9 +35,18 @@ class Scenario:
 class ScenarioCatalog:
     """Builds a fresh engine for a (method, scenario) pair chosen in the GUI."""
 
-    def __init__(self, config: BuildingConfig, requests_path: Path | None = None, traffic_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        config: BuildingConfig,
+        requests_path: Path | None = None,
+        traffic_dir: Path | None = None,
+        allocator_factory: Callable[[str], Allocator] = make_allocator,
+    ) -> None:
+        """``allocator_factory`` builds a new allocator from a method name (``ValueError`` if unknown): the
+        local ``make_allocator`` by default; the CLI passes an ESP allocator factory for ``serve --esp``."""
         self._config = config
         self._requests_path = requests_path
+        self._allocator_factory = allocator_factory
         # Traffic files are optional here: without the folder, the GUI simply offers fewer scenarios.
         self._traffic_files: dict[str, Path] = (
             {path.stem: path for path in sorted(traffic_dir.glob("*.json"))} if traffic_dir and traffic_dir.is_dir() else {}
@@ -73,7 +83,7 @@ class ScenarioCatalog:
         """A new allocator and engine with the scenario's requests already queued."""
         requests = self.requests(name)
         try:
-            allocator = make_allocator(method)
+            allocator = self._allocator_factory(method)
         except ValueError as exc:
             raise InvalidInputError([ValidationIssue("method", str(exc))]) from exc
         engine = SimulationEngine(self._config, allocator)

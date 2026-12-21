@@ -103,10 +103,12 @@ class GoldenTest(unittest.TestCase):
         self.assertEqual(lines[2], "R1,5.100,0,7,E1,PICKUP,0")
         self.assertIn("passengers 2", stdout)
 
-    def test_esp_option_is_refused_until_t19(self) -> None:
-        code, _ = run_quietly("run", "--config", str(self.config), "--requests", str(self.requests), "--esp", "127.0.0.1:9", "--out", str(self.out))
-        self.assertEqual(code, 2)
-        self.assertFalse(self.out.exists())
+    def test_unreachable_esp_falls_back_to_the_pc(self) -> None:
+        # Nothing listens on port 9: the connection is refused at once, the PC takes over (D10), the run completes.
+        code, stdout = run_quietly("run", "--config", str(self.config), "--requests", str(self.requests), "--esp", "127.0.0.1:9", "--out", str(self.out))
+        self.assertEqual(code, 0)
+        self.assertTrue(self.out.exists())
+        self.assertIn("PC fallback", stdout)
 
     def test_invalid_requests_file_exits_2(self) -> None:
         self.requests.write_text("request_id,time_s,src,dst\nR1,3.10,0,0\n", encoding="utf-8")

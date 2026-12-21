@@ -9,6 +9,7 @@
 #include "car_model.h"
 #include "controller.h"
 #include "fleet_model.h"
+#include "http_router.h"
 #include "motion.h"
 #include "stop_planner.h"
 #include "timeline.h"

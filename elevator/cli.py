@@ -14,7 +14,7 @@ from typing import Callable
 
 from elevator.core.allocators import Allocator, make_allocator
 from elevator.core.recording import RecordingAllocator
-from elevator.errors import ElevatorError, InvalidInputError
+from elevator.errors import CppCoreError, ElevatorError, InvalidInputError, ValidationIssue
 from elevator.experiments.compare import ExperimentRunner, discover_traffic_files
 from elevator.files.config_validator import load_config
 from elevator.files.message_log import MessageLog
@@ -25,10 +25,16 @@ from elevator.gen.generator import RequestGenerator
 from elevator.gui.scenarios import ScenarioCatalog
 from elevator.gui.server import GuiServer
 from elevator.gui.session import LiveSession
+from elevator.remote.cpp_process import CppBuilder, CppCoreProcess
+from elevator.remote.esp_allocator import EspAllocator
+from elevator.remote.esp_link import HttpEspLink
+from elevator.remote.fake_esp import DEFAULT_HOST, FakeEspServer
 from elevator.sim.engine import RunResult, SimulationEngine
 
-# The web files live next to the package (repository layout of design 3), not in the current folder.
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+# The web files and the C++ sources live next to the package (repository layout of design 3), not in
+# the current folder, so the commands work from any directory.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = REPO_ROOT / "web"
 
 EXIT_OK = 0
 EXIT_INTERNAL_ERROR = 1
@@ -75,10 +81,37 @@ def build_parser() -> argparse.ArgumentParser:
 
     fake_esp = commands.add_parser("fake-esp", help="serve the ESP HTTP API on the PC with the C++ core (D29)")
     fake_esp.add_argument("--port", type=int, default=8080, help="HTTP port (default: 8080)")
-    fake_esp.add_argument("--delay-ms", type=int, default=0, help="delay every reply by this many ms")
-    fake_esp.add_argument("--stop-after", type=int, help="stop answering after this many /request")
+    fake_esp.add_argument("--delay-ms", type=_non_negative, default=0, help="delay every reply by this many ms")
+    fake_esp.add_argument("--stop-after", type=_non_negative, help="stop answering after this many /request")
 
     return parser
+
+
+def _non_negative(text: str) -> int:
+    """argparse type: an integer >= 0 (a usage error otherwise, exit code 2)."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected an integer, got '{text}'") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {value}")
+    return value
+
+
+def _new_allocator(method: str, esp: str | None) -> Allocator:
+    """The local allocator, or the ESP allocator with its local copy when ``--esp`` is given (D10).
+
+    ``InvalidInputError`` for a malformed ``--esp`` address (not a host or host:port).
+    """
+    local = make_allocator(method)
+    if esp is None:
+        return local
+    try:
+        link = HttpEspLink(esp)
+    except ValueError as exc:
+        raise InvalidInputError([ValidationIssue("--esp", str(exc))]) from exc
+    # The local copy uses the same method as the ESP, so both should always agree (mismatches = 0).
+    return EspAllocator(local, link)
 
 
 def _generate(args: argparse.Namespace) -> int:
@@ -95,10 +128,6 @@ def _generate(args: argparse.Namespace) -> int:
 
 def _run(args: argparse.Namespace) -> int:
     """``run``: configuration + requests.csv -> output.csv and metrics.json (+ optional message log)."""
-    if args.esp:
-        # The ESP client is task T19; refusing clearly is better than silently running on the PC.
-        print("run --esp: not implemented yet (task T19)", file=sys.stderr)
-        return EXIT_INVALID_INPUT
     config = load_config(Path(args.config))
     if args.seed is not None:
         config = config.with_seed(args.seed)
@@ -110,7 +139,10 @@ def _run(args: argparse.Namespace) -> int:
         Path(args.log).parent.mkdir(parents=True, exist_ok=True)
         log = MessageLog.open_for_write(Path(args.log))
     try:
-        allocator: Allocator = make_allocator(args.method)
+        esp_allocator: EspAllocator | None = None
+        allocator = _new_allocator(args.method, args.esp)
+        if isinstance(allocator, EspAllocator):
+            esp_allocator = allocator  # kept to report the link at the end (RecordingAllocator hides it)
         if log is not None:
             allocator = RecordingAllocator(allocator, log, args.method)
         engine = SimulationEngine(config, allocator)
@@ -123,7 +155,21 @@ def _run(args: argparse.Namespace) -> int:
     metrics_path = out_path.parent / "metrics.json"
     _write_metrics(metrics_path, args.method, config.seed, result)
     _print_run_summary(args.method, config.seed, len(requests), out_path, metrics_path, result)
+    if esp_allocator is not None:
+        _print_esp_summary(esp_allocator)
     return EXIT_OK
+
+
+def _print_esp_summary(allocator: EspAllocator) -> None:
+    """How the ESP link went (D10): answers, mismatches with the PC copy, round trip, fallback."""
+    stats = allocator.stats()
+    if stats["rtt_ms_mean"] is None:
+        rtt = "no answer"
+    else:
+        rtt = f"mean {stats['rtt_ms_mean']:.1f} ms, max {stats['rtt_ms_max']:.1f} ms"
+    print(f"ESP link: {stats['answers']} answers, {stats['mismatches']} mismatches with the PC copy, round trip {rtt}")
+    if allocator.mode != "esp":
+        print(f"PC fallback: {allocator.fallback_reason}")
 
 
 def _write_metrics(path: Path, method: str, seed: int, result: RunResult) -> None:
@@ -166,14 +212,13 @@ def _compare(args: argparse.Namespace) -> int:
 
 def _serve(args: argparse.Namespace) -> int:
     """``serve``: live simulation in the browser on 127.0.0.1 (design 5.8, 7.3, D27)."""
-    if args.esp:
-        # The ESP client is task T19; refusing clearly is better than silently running on the PC.
-        print("serve --esp: not implemented yet (task T19)", file=sys.stderr)
-        return EXIT_INVALID_INPUT
     config = load_config(Path(args.config))
     requests_path = Path(args.requests) if args.requests else None
+    _new_allocator(args.method, args.esp)  # checks the --esp address before anything is started
     # Same default folders as ``compare``: the GUI offers its traffic files and draws its summary.
-    catalog = ScenarioCatalog(config, requests_path, Path("configs/traffic"))
+    # With --esp, every (re)start gets a new ESP allocator, so a restart also retries the ESP after a fallback.
+    catalog = ScenarioCatalog(config, requests_path, Path("configs/traffic"),
+                              allocator_factory=lambda method: _new_allocator(method, args.esp))
     session = LiveSession.from_catalog(catalog, args.method, catalog.default_name(), Path("results/summary.json"))
     try:
         server = GuiServer(session, WEB_DIR, args.port)
@@ -194,10 +239,32 @@ def _serve(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _not_implemented(args: argparse.Namespace) -> int:
-    """Placeholder for the commands of later tasks (T18)."""
-    print(f"{args.command}: not implemented", file=sys.stderr)
-    return EXIT_INVALID_INPUT
+def _fake_esp(args: argparse.Namespace) -> int:
+    """``fake-esp``: the ESP HTTP API on 127.0.0.1, answered by the C++ core (design 5.7, D29, C7)."""
+    try:
+        binary = CppBuilder(REPO_ROOT).ensure_built()
+    except CppCoreError as exc:
+        print(f"fake-esp needs the C++ core: {exc}", file=sys.stderr)
+        return EXIT_INTERNAL_ERROR
+    with CppCoreProcess(binary) as core:
+        try:
+            server = FakeEspServer(core, DEFAULT_HOST, args.port, args.delay_ms, args.stop_after, verbose=True)
+        except OSError as exc:
+            print(f"cannot listen on {DEFAULT_HOST}:{args.port}: {exc}", file=sys.stderr)
+            return EXIT_INVALID_INPUT
+        host, port = server.address
+        options = f"delay {args.delay_ms} ms"
+        if args.stop_after is not None:
+            options += f", silent after {args.stop_after} requests"
+        print(f"fake ESP listening on http://{host}:{port} ({options}); use --esp {host}:{port} (Ctrl+C to stop)",
+              flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("stopping the fake ESP")
+        finally:
+            server.shutdown()
+    return EXIT_OK
 
 
 Handler = Callable[[argparse.Namespace], int]
@@ -207,7 +274,7 @@ _HANDLERS: dict[str, Handler] = {
     "run": _run,
     "compare": _compare,
     "serve": _serve,
-    "fake-esp": _not_implemented,
+    "fake-esp": _fake_esp,
 }
 
 

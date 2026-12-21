@@ -119,9 +119,10 @@ function renderHeader(state) {
   mode.textContent = labels[state.mode] || state.mode;
   mode.className = `mode mode-${state.mode}`;
   const esp = state.esp;
+  const waiting = state.waiting_for_esp ? "waiting for the ESP... " : "";
   $("esp-stats").textContent = esp
-    ? `${esp.answers} answers, ${esp.mismatches} mismatches, RTT ${fmt(esp.rtt_ms_mean, 0)} ms (max ${fmt(esp.rtt_ms_max, 0)})`
-    : state.waiting_for_esp ? "waiting for the ESP..." : "";
+    ? `${waiting}${esp.answers} answers, ${esp.mismatches} mismatches, RTT ${fmt(esp.rtt_ms_mean, 0)} ms (max ${fmt(esp.rtt_ms_max, 0)})`
+    : waiting;
 
   if (state.error) {
     showBanner("bad", state.error);

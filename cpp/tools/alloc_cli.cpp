@@ -2,7 +2,8 @@
 //
 // One JSON object per input line, exactly one JSON object per output line, flushed at once, so the
 // Python side (elevator/remote/cpp_process.py) can drive it like a function call. Commands:
-// config, state, choose, commit, snapshot, tables, plan, quit. Errors never stop the loop: they are
+// config, state, choose, commit, snapshot, tables, plan, http, quit. "http" passes one HTTP request to the
+// same HttpRouter as the firmware, which is how the fake ESP serves the ESP API on the PC (D29). Errors never stop the loop: they are
 // answered with {"ok":false,"error":"..."} or, for validation, {"ok":false,"errors":[...]} (D25).
 #include <initializer_list>
 #include <iostream>
@@ -17,6 +18,8 @@ using elevator::Anchor;
 using elevator::Controller;
 using elevator::Decision;
 using elevator::FleetConfig;
+using elevator::HttpReply;
+using elevator::HttpRouter;
 using elevator::JsonCodec;
 using elevator::Method;
 using elevator::Plan;
@@ -46,6 +49,7 @@ class CommandHandler {
     if (name == "snapshot") return checkedKeys(command, {"cmd"}) ? snapshot() : keyError_;
     if (name == "tables") return checkedKeys(command, {"cmd"}) ? tables() : keyError_;
     if (name == "plan") return checkedKeys(command, {"cmd", "anchor", "riders", "waiting"}) ? plan(command) : keyError_;
+    if (name == "http") return checkedKeys(command, {"cmd", "method", "path", "query", "body"}) ? http(command) : keyError_;
     if (name == "quit") {
       quit = true;
       return std::string();  // no reply: the process ends
@@ -151,6 +155,23 @@ class CommandHandler {
     return "{\"ok\":true,\"stops\":" + JsonCodec::plan(result) + "}";
   }
 
+  // One HTTP request for the fake ESP (design 7.1): the router's reply is returned as text in "body", so
+  // the Python server sends exactly the bytes the firmware would send.
+  std::string http(JsonObjectConst command) {
+    for (const char* key : {"method", "path", "query", "body"}) {
+      if (!command[key].is<const char*>()) return JsonCodec::error(std::string(key) + " must be a string");
+    }
+    const HttpReply reply = router_.route(command["method"].as<const char*>(), command["path"].as<const char*>(),
+                                          command["query"].as<const char*>(), command["body"].as<const char*>());
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["status"] = reply.status;
+    doc["body"] = reply.body;
+    std::string text;
+    serializeJson(doc, text);
+    return text;
+  }
+
   static bool readPassengers(JsonVariantConst value, std::vector<PlanPassenger>& out, std::string& error) {
     if (!value.is<JsonArrayConst>()) {
       error = "riders and waiting must be arrays";
@@ -185,6 +206,8 @@ class CommandHandler {
   static std::string notConfigured() { return JsonCodec::error("not configured: send the config command first"); }
 
   Controller controller_;
+  // Routes HTTP requests to the same controller as the other commands (one application state per process).
+  HttpRouter router_{controller_};
   std::string keyError_;
 };
 
