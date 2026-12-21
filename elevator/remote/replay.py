@@ -6,7 +6,7 @@ with plain equality of integers, strings and booleans: the motion tables after t
 decision (chosen car, overflow, and for every car its cost, distance, arrival and planned queue) and the
 snapshot of every car model after every line. It stops at the first difference and says where it is.
 
-``BoardDriver`` (the real ESP32, task T21) will implement the same ``CoreDriver`` protocol.
+``BoardDriver`` drives the real ESP32 (or the fake ESP) over the HTTP API of design 7.2 (task T21).
 """
 
 from __future__ import annotations
@@ -17,10 +17,17 @@ from typing import Any, Protocol, Sequence
 from elevator.core.allocators import FleetAllocator, make_allocator
 from elevator.domain.config import BuildingConfig
 from elevator.domain.messages import ElevatorState, Request
-from elevator.errors import CppCoreError, InvalidInputError, NotConfiguredError, ValidationIssue
+from elevator.errors import (
+    CppCoreError,
+    InvalidInputError,
+    InvalidResponseError,
+    NotConfiguredError,
+    ValidationIssue,
+)
 from elevator.files.config_validator import ConfigValidator
 from elevator.files.message_validator import MessageValidator
 from elevator.remote.cpp_process import CppCoreProcess
+from elevator.remote.esp_link import HttpEspLink
 
 
 class CoreDriver(Protocol):
@@ -115,6 +122,49 @@ class CppCoreDriver:
             messages = reply.get("errors") or [reply.get("error", "no error message")]
             raise CppCoreError(f"alloc_cli refused '{command['cmd']}': " + "; ".join(str(m) for m in messages))
         return reply
+
+
+class BoardDriver:
+    """The board (or the fake ESP) through its HTTP API (design 7.2); errors are ``EspLinkError``s.
+
+    The API has no ``choose``/``commit`` split: ``POST /request`` chooses *and* commits the board's own
+    choice, and the full decision is read back from ``GET /status`` (``last_decision``). So the board
+    cannot be told which car to commit; with a sequence recorded by the same method, ``committed`` is the
+    reference's choice, and any other choice by the board shows up as a decision difference anyway.
+    The board does not expose its car models: ``snapshot`` and ``tables`` return ``None`` (not compared).
+    """
+
+    def __init__(self, link: HttpEspLink) -> None:
+        self._link = link
+        self._round_trips_ms: list[float] = []
+
+    @property
+    def round_trips_ms(self) -> list[float]:
+        """Round trip of every ``POST /request`` so far, in ms (reported by the board test)."""
+        return list(self._round_trips_ms)
+
+    def configure(self, method: str, raw_config: dict) -> None:
+        self._link.post_config(raw_config, method)
+
+    def state(self, state: dict) -> None:
+        self._link.post_state(ElevatorState.from_wire(state))
+
+    def decide(self, request: dict, committed: str) -> dict:
+        reply, round_trip_ms = self._link.post_request(Request.from_wire(request))
+        self._round_trips_ms.append(round_trip_ms)
+        decision = self._link.get_status().get("last_decision")
+        # The reply and the status must describe the same decision, or the comparison would be meaningless.
+        if not isinstance(decision, dict) or decision.get("request_id") != request.get("request_id"):
+            raise InvalidResponseError(f"GET /status: last_decision {decision!r} is not for {request.get('request_id')}")
+        if reply.get("elevator_id") != decision.get("elevator_id"):
+            raise InvalidResponseError(f"POST /request answered {reply!r} but last_decision chose {decision!r}")
+        return decision
+
+    def snapshot(self) -> list[dict] | None:
+        return None
+
+    def tables(self) -> list[dict] | None:
+        return None
 
 
 @dataclass(frozen=True, slots=True)
